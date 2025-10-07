@@ -195,8 +195,8 @@ fun value_cast_to_type (t, v) =
                                         if subtype tv treq then 
                                             build rest ((lab, fv)::acc)
                                         else 
-                                            raise Fail ("
-                                                Runtime: downcast fallito per campo '" ^ lab ^ "': atteso tipo " ^ (type_name treq) ^ ", ma ottenuto " ^ (type_name tv) ^ ". Valore sorgente del campo: " ^ value_to_string fv ^ "."
+                                            raise Fail (
+                                                "Runtime: downcast fallito per campo '" ^ lab ^ "': atteso tipo " ^ (type_name treq) ^ ", ma ottenuto " ^ (type_name tv) ^ ". Valore sorgente del campo: " ^ value_to_string fv ^ "."
                                             )
                                     | NONE => raise Fail (
                                         "Runtime: downcast fallito per campo '" ^ lab ^ "': tipo del campo sorgente non riconosciuto. Valore sorgente del campo: " ^ value_to_string fv ^ "."
