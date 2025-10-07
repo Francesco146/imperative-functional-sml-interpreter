@@ -13,7 +13,7 @@ datatype type_L1 =
             int    (* Tipo intero *)
         | unit   (* Tipo unità (void) *)
         | bool   (* Tipo booleano *)
-        | proc   (* Tipo processo *)
+        | Arrow of type_L1 * type_L1  (* Tipo funzione T1 -> T2 *)
 
 (* Operazioni supportate nel linguaggio *)
 datatype oper = Plus    (* Operazione di addizione *)
@@ -267,6 +267,13 @@ type typeEnv = (loc * type_loc) list
 type varEnv = (string * type_L1) list
 
 
+(* Helper: converti un type_L1 in una stringa leggibile *)
+fun type_to_string int = "int"
+    | type_to_string bool = "bool"
+    | type_to_string unit = "unit"
+    | type_to_string (Arrow (t1, t2)) = (type_to_string t1) ^ " -> " ^ (type_to_string t2)
+
+
 (* Funzione di inferenza del tipo *)
 fun infertype' varGamma locGamma (Integer n) = SOME int
     | infertype' varGamma locGamma (Boolean b) = SOME bool
@@ -316,9 +323,7 @@ fun infertype' varGamma locGamma (Integer n) = SOME int
     | infertype' varGamma locGamma (Parallel(e1, e2))
         = (
             case (infertype' varGamma locGamma e1, infertype' varGamma locGamma e2) of
-                (SOME t1, SOME t2) => if (t1 = unit orelse t1 = proc) andalso (t2 = unit orelse t2 = proc)
-                                        then SOME proc  (* Entrambi i processi devono essere unit o proc, restituisce proc *)
-                                        else NONE  (* Errore di tipo *)
+                (SOME unit, SOME unit) => SOME unit  (* Entrambi i processi devono essere unit, restituisce unit *)
                 | _ => NONE  (* Errore di tipo *)
         )
     | infertype' varGamma locGamma (Await(e1, e2))
@@ -331,11 +336,15 @@ fun infertype' varGamma locGamma (Integer n) = SOME int
         lookup (varGamma, x) (* Cerca il tipo della variabile nell'ambiente delle variabili *)
     | infertype' varGamma locGamma (Fn (x, t, e)) =
         (case infertype' ((x, t)::varGamma) locGamma e of
-            SOME t' => SOME proc  (* TODO: For simplicity, use proc type for functions. A full implementation would need a proper function type T1 → T2 *)
+            SOME t' => SOME (Arrow (t, t'))  (* The function has type T -> T' *)
             | NONE => NONE)
     | infertype' varGamma locGamma (App (e1, e2)) =
         (case (infertype' varGamma locGamma e1, infertype' varGamma locGamma e2) of
-            (SOME proc, SOME t) => SOME int  (* TODO: Simplified: assume functions return int *)
+            (SOME (Arrow (tArg, tRes)), SOME t2) => if tArg = t2 then SOME tRes else
+                (raise Fail ("Errore di tipo nella applicazione: atteso argomento di tipo " ^ (type_to_string tArg) ^
+                             ", ma ottenuto " ^ (type_to_string t2)))
+            | (SOME t1, SOME t2) =>
+                (raise Fail ("Errore di tipo in application: attesa una funzione ma ottenuto " ^ (type_to_string t1)))
             | _ => NONE)
     | infertype' varGamma locGamma (Let (x, t, e1, e2)) =
         (case infertype' varGamma locGamma e1 of
@@ -377,7 +386,7 @@ fun printexp(Integer n) = Int.toString n
 and printtype int = "int"
     | printtype bool = "bool"
     | printtype unit = "unit"
-    | printtype proc = "proc" (* TODO: Implement proper function types T1 → T2 *)
+    | printtype (Arrow (t1, t2)) = (printtype t1) ^ " -> " ^ (printtype t2)
 ;
 
 (* Funzione ausiliaria per stampare il contenuto dello store *)
@@ -805,8 +814,8 @@ val _ = printreduce(testFn1, storeFn1);
 
 comparaSemantiche("Applicazione di Funzione", testFn1, storeFn1);
 
-(* let inc : proc = fn x : int => x + 1 in inc 5 *)
-val testHOF = Let("inc", proc, 
+(* let inc : int -> int = fn x : int => x + 1 in inc 5 *)
+val testHOF = Let("inc", Arrow(int, int), 
                   Fn("x", int, Op(Var("x"), Plus, Integer 1)),
                   App(Var("inc"), Integer 5));
 val storeHOF = [];
@@ -824,5 +833,13 @@ val _ = TextIO.print("\n===== Test Let con State =====\n");
 val _ = printreduce(testLetState, storeLetState);
 
 comparaSemantiche("Let con State", testLetState, storeLetState);
+
+(* Test di tipo errato: applicazione di funzione con argomento sbagliato *)
+val testBadApp = App(Fn("x", int, Op(Var("x"), Plus, Integer 1)), Boolean true);
+val storeBadApp = [];
+val _ = TextIO.print("\n===== Test Applicazione di Funzione con Argomento Sbagliato =====\n");
+val _ = printreduce(testBadApp, storeBadApp);
+
+comparaSemantiche("Applicazione di Funzione con Argomento Sbagliato", testBadApp, storeBadApp);
 
 quit();
