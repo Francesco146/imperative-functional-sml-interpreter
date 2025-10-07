@@ -21,6 +21,9 @@ should work with any other implementation of Standard ML.
 (* *********************)
 (* the abstract syntax *)
 (* *********************)
+load "Random";
+val rng = Random.newgen();
+fun rand() = Random.random rng;
 type loc = string
 
 datatype oper = Plus | GTEQ
@@ -35,6 +38,10 @@ datatype expr =
     | Skip
     | Seq of expr * expr
     | While of expr * expr
+    | Choice of expr * expr
+    | Parallel of expr * expr
+    | Await of expr * expr
+    ;
 
 
 (* **********************************)
@@ -122,6 +129,44 @@ fun reduce (Integer n,s) = NONE
             | _ => ( case reduce (e1,s) of
                   SOME (e1',s') => SOME(Seq (e1',e2), s') (* (seq2) *)
                 | NONE => NONE ) )
+    | reduce (Choice(e1, e2), s) =
+        (   case (reduce(e1, s), reduce(e2, s)) of
+              (SOME(e1', s1'), SOME(e2', s2')) =>
+                  if rand() < 0.5 then SOME(e1', s1')
+                                  else SOME(e2', s2')
+              |(SOME(e1', s1'), NONE) => SOME(e1', s1')
+              |(NONE, SOME(e2', s2')) => SOME(e2', s2')
+              |(NONE, NONE) => NONE
+        )
+    | reduce (Parallel(e1, e2), s) =
+      ( case e1 of 
+          Skip => SOME(e2, s)
+        | _ => ( case e2 of
+                    Skip => SOME(e1, s)
+                  | _ => case(reduce(e1, s), reduce(e2, s)) of
+                            (SOME(e1', s1'), SOME(e2', s2')) => if rand() < 0.5 then SOME(Parallel(e1', e2), s1')
+                                                                                else SOME(Parallel(e1, e2'), s2')
+                            |(SOME(e1', s1'), NONE) => SOME(e1', s1')
+                            |(NONE, SOME(e2', s2')) => SOME(e2', s2')
+                            |(NONE, NONE) => NONE
+            )
+      )
+    | reduce(Await(e1, e2), s) =
+        let 
+            fun evaluate(e, s) = case reduce(e, s) of 
+                                    NONE => (e, s)
+                                  | SOME(e', s') => evaluate(e', s')
+        in
+          ( case evaluate(e1, s) of
+              (Boolean true, s') => ( case evaluate(e2, s') of
+                                        (Skip, s'') => SOME(Skip, s'')
+                                      | _ => SOME(Await(e1, e2), s)
+                                  )
+              |(Boolean false, s') => SOME(Await(e1, e2), s)
+              | _ => NONE
+          )
+        end
+    ;
 
 (* now define the many-step evaluation function
 evaluate : expr * store -> (expr * store) option
@@ -142,6 +187,7 @@ datatype type_L1 =
       int
     | unit
     | bool
+    | proc
 
 datatype type_loc =
       intref
@@ -189,7 +235,26 @@ fun infertype gamma (Integer n) = SOME int
     | infertype gamma (While (e1,e2))
         = (case (infertype gamma e1, infertype gamma e2) of
               (SOME bool, SOME unit) => SOME unit
-            | _ => NONE );
+            | _ => NONE )
+    | infertype gamma (Choice(e1, e2)) =
+        (case (infertype gamma e1, infertype gamma e2) of
+            (SOME unit, SOME unit) => SOME unit
+            |_ => NONE
+        )
+    | infertype gamma (Parallel(e1, e2)) =
+        ( case (infertype gamma e1, infertype gamma e2) of
+            (SOME t1, SOME t2) => if (t1 = unit orelse t1 = proc) andalso (t2 = unit orelse t2 = proc)
+                                    then SOME proc
+                                    else NONE
+            |_ => NONE
+        )
+    | infertype gamma (Await(e1, e2)) = 
+        ( case (infertype gamma e1, infertype gamma e2) of
+            (SOME bool, SOME unit) => SOME unit
+          | _ => NONE
+
+        )
+    ;
 
 (* ****************)
 (* pretty printer *)
@@ -210,7 +275,11 @@ fun printexp(Integer n) = Int.toString n
 |   printexp(Assign(l, e)) = l ^ ":=" ^ (printexp e)
 |   printexp(Skip) = "skip"
 |   printexp(Seq(e1, e2)) = (printexp(e1) ^ "; " ^ (printexp e2))
-|   printexp(While(e1, e2)) = "while" ^ (printexp e1) ^ " do " ^ (printexp e2);
+|   printexp(While(e1, e2)) = "while" ^ (printexp e1) ^ " do " ^ (printexp e2)
+|   printexp(Choice(e1, e2)) = (printexp e1) ^ " ⊕ " ^ (printexp e2)
+|   printexp(Parallel(e1, e2)) = (printexp e1) ^ " || " ^ (printexp e2)
+|   printexp(Await(e1, e2)) = "await " ^ (printexp e1) ^ " protect " ^ (printexp e2) ^ " end";
+;
 
 fun printstore' [] = ""
 |   printstore' ((l,n)::pairs) = l ^ "=" ^ (Int.toString n) ^ " " ^ (printstore' pairs)
@@ -239,6 +308,7 @@ fun printreduce(e,s) = (TextIO.print("     " ^ (printconf(e,s)));
 (* *****************************)
 (* alcuni programmi di esempio *)
 (*     con i relativi store    *)
+(*    e ambienti di tipaggio   *)
 (* *****************************)
 
 val p1 = Seq(Assign("l1", Integer 3), Deref("l1")); (* l1 := 3; !l1 *)
@@ -252,3 +322,27 @@ val p2 = Seq(Assign("l1", Integer 3),                        (* l1 := 3; l2 := 0
                         Assign("l1", Op(Deref("l1"), Plus, Integer ~1))))));
 val s2 = [("l1", 0), ("l2", 0)];
 val gamma2 = [("l1", intref), ("l2", intref)];
+
+(* ************************)
+(* esempio per somma non  *)
+(*     deterministica     *)
+(* ************************)
+val p3 = Choice(Assign("l1", Integer 3), Assign("l1", Integer 5));
+val s3 = [("l1", 0)];
+val gamma3 = [("l1", intref)];
+
+(* ***************************)
+(* esempio per composizione  *)
+(*         parallela         *)
+(* ***************************)
+val p4 = Parallel(Assign("l1", Op(Deref("l1"), Plus, Integer 1)), Assign("l1", Op(Deref("l1"), Plus, Integer 1)));
+val s4 = [("l1", 8)]
+val gamma4 = [("l1", intref)]
+
+(* *******************)
+(* esempio per await *)
+(* *******************)
+(*lanciare con printreduce(p5, s5) più volte, e osservare come varia il numero di volte in cui il programma "non fa nulla", perché prova a lanciare la await*)
+val p5 = Parallel(Assign("l", Integer 1), Await(Op(Deref("l"), GTEQ, Integer 1), Assign("l", Integer ~2)));
+val s5 = [("l", 0)]
+val gamma5 = [("l", intref)]
