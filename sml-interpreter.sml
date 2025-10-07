@@ -73,6 +73,41 @@ fun subst v x (Integer n) = Integer n (* Sostituzione di variabili: sostituisce 
 (* Lo store rappresenta lo stato della memoria: una lista di coppie locazione-valore *)
 type store = (loc * int) list
 
+(* Helper runtime: estrai il tipo dell'argomento da un valore runtime.
+     Restituisce SOME t se il valore è un valore il cui "tipo dell'argomento"
+     è t (Integer -> int, Boolean -> bool, Skip -> unit, Fn -> parametro annotato)
+     altrimenti NONE. Questo permette controlli runtime semplici confrontando
+     solo il tipo del parametro della funzione (come richiesto dal linguaggio).
+*)
+fun arg_type_of_value (Integer _) = SOME int
+    | arg_type_of_value (Boolean _) = SOME bool
+    | arg_type_of_value Skip = SOME unit
+    | arg_type_of_value (Fn (_, t, _)) = SOME t
+    | arg_type_of_value _ = NONE
+
+(* Helper per stampare un nome umano leggibile per un tipo_L1 *)
+fun type_name int = "int"
+    | type_name bool = "bool"
+    | type_name unit = "unit"
+    | type_name (Arrow (t1, t2)) = type_name t1 ^ " -> " ^ (type_name t2)
+
+(* Helper che centralizza il controllo del tipo dell'argomento e l'applicazione (beta-reduction).
+     Riceve: la funzione Fn(x,t,body), l'argomento valore v e lo store s.
+     Se i tipi combaciano ritorna SOME(subst v x body, s), altrimenti solleva Fail con messaggio chiaro.
+*)
+fun check_and_apply_fn_value (f, v, s) =
+    (case f of
+        Fn (x, t, body) => (
+            case arg_type_of_value v of
+                SOME tArg => if t = tArg then SOME (subst v x body, s)
+                             else raise Fail ("Errore di tipo in applicazione: atteso argomento di tipo " ^ (type_name t) ^ ", ma ottenuto " ^ (type_name tArg))
+              | NONE => raise Fail ("Errore di tipo in applicazione: argomento non riconosciuto")
+        )
+      | _ => raise Fail "Applicazione non su funzione"
+    )
+
+
+
 (* Cerca una locazione nello store, restituendo NONE se non trovata *)
 fun lookup ( [], l ) = NONE
     | lookup ( (l',n')::pairs, l) =
@@ -222,30 +257,31 @@ fun reduce (Integer n,s) = NONE  (* Gli int non si riducono *)
     | reduce (Fn (x, t, e), s) = NONE (* Le funzioni sono valori e non si riducono *)
     | reduce (App (e1, e2), s) =
         (case e1 of
-            Fn (x, t, e) => 
-                (* e1 è una funzione, controlla se l'argomento è un valore *)
-                if is_value e2 then
-                    SOME (subst e2 x e, s)  (* Beta reduction *)
-                else
-                    (* COMPORTAMENTO CALL-BY-VALUE *)
-                    (* Riduci prima l'argomento *)
-                    (case reduce (e2, s) of
-                        SOME (e2', s') => SOME (App (e1, e2'), s')
-                        | NONE => NONE)
-            | _ => 
-                (* e1 non è ancora una funzione, riducilo *)
-                (case reduce (e1, s) of
+            Fn (x, t, body) =>
+                if is_value e2 then 
+                    check_and_apply_fn_value (Fn (x, t, body), e2, s)
+                else (
+                    case reduce (e2, s) of 
+                        SOME (e2', s') => SOME (App (Fn (x, t, body), e2'), s') 
+                        | NONE => NONE
+                )
+            | _ => (
+                case reduce (e1, s) of
                     SOME (e1', s') => SOME (App (e1', e2), s')
-                    | NONE => NONE))
+                    | NONE => NONE
+                )
+        )
     | reduce (Let (x, t, e1, e2), s) =
         if is_value e1 then
             SOME (subst e1 x e2, s)  (* Sostituisci il valore nel corpo *)
         else
             (* COMPORTAMENTO CALL-BY-VALUE *)
             (* Riduci prima l'espressione di binding *)
-            (case reduce (e1, s) of
-                SOME (e1', s') => SOME (Let (x, t, e1', e2), s')
-                | NONE => NONE)
+            (
+                case reduce (e1, s) of
+                    SOME (e1', s') => SOME (Let (x, t, e1', e2), s')
+                    | NONE => NONE
+            )
 
     ;
 
@@ -404,14 +440,13 @@ fun printconf(e,s) = "< " ^ (printexp e) ^ " , " ^ (printstore s) ^ ">";
 
 (* Stampa ricorsivamente i passi di riduzione *)
 fun printreduce'(e,s) =
-	case reduce(e,s) of
-		SOME(e', s') => (TextIO.print("\n --> " ^ printconf(e', s'));
-				printreduce'(e', s'))
-        |	NONE => (TextIO.print "\n -/-> ";
-			if is_value e then
-				TextIO.print "(un valore)\n"
-			else
-				TextIO.print "(bloccato - non è un valore)" );
+    ( (case reduce(e,s) of
+        SOME(e', s') => (TextIO.print("\n --> " ^ printconf(e', s')); printreduce'(e', s'))
+        | NONE => (TextIO.print "\n -/-> ";
+            if is_value e then TextIO.print "(un valore)\n"
+            else TextIO.print "(bloccato - non è un valore)") )
+        handle Fail msg => (TextIO.print("\n Errore: " ^ msg ^ "\n"))
+    );
 
 (* Stampa tutti i passi di riduzione di un'espressione *)
 fun printreduce(e,s) = (
@@ -611,7 +646,10 @@ val eval =
                             let
                                 val (v2, s2) = eval' (e2, s1)
                             in
-                                eval' (subst v2 x body, s2)
+                                (case check_and_apply_fn_value (Fn (x, t, body), v2, s2) of
+                                    SOME (e', s') => eval' (e', s')
+                                  | NONE => raise Fail "Errore interno nella applicazione"
+                                )
                             end
                         | _ => raise Fail "Applicazione non su funzione"
                 end
@@ -629,21 +667,40 @@ fun comparaSemantiche (nome, exp, store) =
     let
         val _ = TextIO.print("\n---------- " ^ nome ^ " ----------\n")
         
-        (* Small-Step *)
-        val (smallRis, smallStore) = evaluate(exp, store)
-        val smallResult = "Small-step: " ^ printexp(smallRis) ^ " con store " ^ printstore(smallStore)
-        
-        (* Big-Step *)
-        val (bigRis, bigStore) = eval(exp, store)
-        val bigResult = "Big-step: " ^ printexp(bigRis) ^ " con store " ^ printstore(bigStore)
-        
-        val same = (printexp(smallRis) = printexp(bigRis) andalso 
-                    printstore(smallStore) = printstore(bigStore))
+        (* Esegui evaluate ed eval una sola volta ciascuno e cattura risultato o errore *)
+        val (smallValOpt, smallErr) =
+            (case (evaluate(exp, store)) of
+                (r, st) => (SOME (r, st), NONE)
+            ) handle Fail msg => (NONE, SOME msg)
+
+        val (bigValOpt, bigErr) =
+            (case (eval(exp, store)) of
+                (r, st) => (SOME (r, st), NONE)
+            ) handle Fail msg => (NONE, SOME msg)
+
+        (* Costruisci stringhe di output basate sugli outcome catturati *)
+        val smallResult = (case smallValOpt of
+                SOME (r, st) => "Small-step: " ^ printexp(r) ^ " con store " ^ printstore(st)
+              | NONE => "Small-step: (errore)")
+
+        val bigResult = (case bigValOpt of
+                SOME (r, st) => "Big-step: " ^ printexp(r) ^ " con store " ^ printstore(st)
+              | NONE => "Big-step: (errore)")
+
+        (* Determina se i risultati coincidono: due successi con stesso valore+store, oppure
+           due errori con lo stesso messaggio. In tutti gli altri casi sono differenti. *)
+        val same = (case (smallValOpt, bigValOpt, smallErr, bigErr) of
+                (SOME (r1, s1), SOME (r2, s2), NONE, NONE) => (printexp r1 = printexp r2) andalso (printstore s1 = printstore s2)
+              | (NONE, NONE, SOME m1, SOME m2) => (m1 = m2)
+              | _ => false)
+
         val comparison = if same then "I risultati coincidono!" else "I risultati differiscono!"
     in
-        (
+            (
             TextIO.print(smallResult ^ "\n");
+            (case smallErr of NONE => () | SOME m => TextIO.print("  Errore small-step: " ^ m ^ "\n"));
             TextIO.print(bigResult ^ "\n");
+            (case bigErr of NONE => () | SOME m => TextIO.print("  Errore big-step: " ^ m ^ "\n"));
             TextIO.print(comparison ^ "\n")
         )
     end;
@@ -835,7 +892,10 @@ val _ = printreduce(testLetState, storeLetState);
 comparaSemantiche("Let con State", testLetState, storeLetState);
 
 (* Test di tipo errato: applicazione di funzione con argomento sbagliato *)
-val testBadApp = App(Fn("x", int, Op(Var("x"), Plus, Integer 1)), Boolean true);
+(* let y : int = 5 in (fn x : int => x + 1) ((!y) >= 0) *)
+val testBadApp = Let("y", int, Integer 5,
+                      App(Fn("x", int, Op(Var("x"), Plus, Integer 1)),
+                          Op(Deref("y"), GTEQ, Integer 0)));
 val storeBadApp = [];
 val _ = TextIO.print("\n===== Test Applicazione di Funzione con Argomento Sbagliato =====\n");
 val _ = printreduce(testBadApp, storeBadApp);
