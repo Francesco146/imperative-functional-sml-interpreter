@@ -1,272 +1,281 @@
-(* 2002-11-08 -- Time-stamp: <2006-10-25 09:22:33 pes20>
- -*-SML-*- *)
-(* Peter Sewell
- *)
-(* This file contains an interpreter, pretty-printer and type-checker
-for the language L1. To make it go, copy it into a working
-directory, ensure Moscow ML is available, and type
-mosml -P full l1.ml
-That will give you a MoscowML top level in which these definitions
-are present. You can then type
-doit ();
-to show the reduction sequence of < l1:=3;!l1 , {l1=0 } >, and
-doit2 ();
-to run the type-checker on the same simple example; you can try
-other examples analogously. This file doesn't have a parser for
-l1, so you'll have to enter the abstract syntax directly, eg
-prettyreduce (Seq( Assign ("l1",Integer 3), Deref "l1"), [("l1",0)]);
-This has been tested with Moscow ML version 2.00 (June 2000), but
-should work with any other implementation of Standard ML.
- *)
-(* *********************)
-(* the abstract syntax *)
-(* *********************)
+(* Carica la libreria Random per supportare operazioni non-deterministiche *)
 load "Random";
+load "Real";
 val rng = Random.newgen();
+(* Genera un numero casuale tra 0 e 1 *)
 fun rand() = Random.random rng;
+
+(* Le locazioni (variabili) sono rappresentate come stringhe *)
 type loc = string
 
-datatype oper = Plus | GTEQ
+(* Operazioni supportate nel linguaggio *)
+datatype oper = Plus    (* Operazione di addizione *)
+              | GTEQ    (* Confronto maggiore o uguale a *)
 
+(* L'albero di sintassi astratta del linguaggio *)
 datatype expr =
-      Integer of int
-    | Boolean of bool
-    | Op of expr * oper * expr
-    | If of expr * expr * expr
-    | Assign of loc * expr
-    | Deref of loc
-    | Skip
-    | Seq of expr * expr
-    | While of expr * expr
-    | Choice of expr * expr
-    | Parallel of expr * expr
-    | Await of expr * expr
+      Integer of int            (* Letterale intero (es. 5) *)
+    | Boolean of bool           (* Letterale booleano (es. true) *)
+    | Op of expr * oper * expr  (* Operazione binaria (es. x + y) *)
+    | If of expr * expr * expr  (* Espressione condizionale (if e1 then e2 else e3) *)
+    | Assign of loc * expr      (* Assegnamento (x := e) *)
+    | Deref of loc              (* Dereferenziazione/accesso alla variabile (!x) *)
+    | Skip                      (* Istruzione nulla *)
+    | Seq of expr * expr        (* Composizione sequenziale (e1; e2) *)
+    | While of expr * expr      (* Ciclo while (while e1 do e2) *)
+    | Choice of expr * expr     (* Scelta non-deterministica (e1 ⊕ e2) *)
+    | Parallel of expr * expr   (* Esecuzione parallela (e1 || e2) *)
+    | Await of expr * expr      (* Esecuzione atomica con guardia (await e1 protect e2 end) *)
     ;
 
-
-(* **********************************)
-(* an interpreter for the semantics *)
-(* **********************************)
-
+(* Determina se un'espressione è un valore (cioè completamente valutata) *)
 fun is_value (Integer n) = true
     | is_value (Boolean b) = true
     | is_value (Skip) = true
     | is_value _ = false
 
-(* In the semantics, a store is a finite partial function from
-locations to integers. In the implementation, we represent a store
-as a list of loc*int pairs containing, for each l in the domain of
-the store, exactly one element of the form (l,n). The operations
-lookup : store * loc -> int option
-update : store * (loc * int) -> store option
-both return NONE if given a location that is not in the domain of
-the store. This is not a very efficient implementation, but it is
-simple. *)
-
+(* Lo store rappresenta lo stato della memoria: una lista di coppie locazione-valore *)
 type store = (loc * int) list
 
+(* Cerca una locazione nello store, restituendo NONE se non trovata *)
 fun lookup ( [], l ) = NONE
     | lookup ( (l',n')::pairs, l) =
-        if l=l' then SOME n' else lookup (pairs,l)
+     (* Se l è la loc cercata ret il val, altrimenti procedo ricorsivamente *)
+        if l = l' then
+            SOME n'
+        else
+            lookup (pairs,l)
 
+(* Funzione ausiliaria per update: costruisce un nuovo store accumulando gli elementi front *)
 fun update' front [] (l,n) = NONE
     | update' front ((l',n')::pairs) (l,n) =
-        if l=l' then
-            SOME(front @ ((l,n)::pairs) )
+        if l = l' then
+            SOME(front @ ((l,n)::pairs) )  (* Trovata la locazione, aggiorna il suo valore appendendo il nuovo valore *)
         else
-            update' ((l',n')::front) pairs (l,n)
+            update' ((l',n')::front) pairs (l,n)  (* Continua la ricerca *)
 
+(* Aggiorna una locazione nello store con un nuovo valore *)
 fun update (s, (l,n)) = update' [] s (l,n)
 
-(* now define the single-step function
-reduce : expr * store -> (expr * store) option
-which takes a configuration (e,s) and returns either NONE, if it has
-no transitions, or SOME (e',s'), if it has a transition (e,s) --> (e',s').
-Note that the code depends on global properties of the semantics,
-including the fact that it defines a deterministic transition
-system, so the comments indicating that particular lines of code
-implement particular semantic rules are not the whole story. *)
-
-fun reduce (Integer n,s) = NONE
-    | reduce (Boolean b,s) = NONE
+(* Semantica Operazionale Small Step *)
+(* (exp, mem) -> (exp', mem') *)
+fun reduce (Integer n,s) = NONE  (* Gli int non si riducono *)
+    | reduce (Boolean b,s) = NONE  (* I bool non si riducono *)
     | reduce (Op (e1,opr,e2),s) =
-        (case (e1,opr,e2) of
-              (Integer n1, Plus, Integer n2) => SOME(Integer (n1+n2), s)    (*op + *)
-            | (Integer n1, GTEQ, Integer n2) => SOME(Boolean (n1 >= n2), s) (*op >=*)
+        (
+            case (e1,opr,e2) of
+              (Integer n1, Plus, Integer n2) => SOME(Integer (n1+n2), s)    (* Calcola addizione *)
+            | (Integer n1, GTEQ, Integer n2) => SOME(Boolean (n1 >= n2), s) (* Calcola confronto *)
             | (e1,opr,e2) => (
+                (* LEFT TO RIGHT *)
                 if (is_value e1) then (
                     case reduce (e2,s) of
-                          SOME (e2',s') => SOME (Op(e1,opr,e2'),s')   (* (op2) *)
-                        | NONE => NONE )
+                          SOME (e2',s') => SOME (Op(e1,opr,e2'),s')   (* Riduci operando destro se il sinistro è un valore *)
+                        | NONE => NONE
+                )
                 else (
                     case reduce (e1,s) of
-                          SOME (e1',s') => SOME(Op(e1',opr,e2),s')    (* (op1) *)
-                        | NONE => NONE ) ) )
+                          SOME (e1',s') => SOME(Op(e1',opr,e2),s')    (* Riduci operando sinistro per primo *)
+                        | NONE => NONE
+                )
+            )
+        )
     | reduce (If (e1,e2,e3),s) =
-        (case e1 of
-              Boolean(true) => SOME(e2,s)   (* (if1) *)
-            | Boolean(false) => SOME(e3,s)  (* (if2) *)
-            | _ => (case reduce (e1,s) of
-                SOME(e1',s') => SOME(If(e1',e2,e3),s')  (* (if3) *)
-            | NONE => NONE ))
+        (
+            case e1 of
+              Boolean(true) => SOME(e2,s)   (* Se la condizione è vera, scegli il ramo 'then' *)
+            | Boolean(false) => SOME(e3,s)  (* Se la condizione è falsa, scegli il ramo 'else' *)
+            | _ => (
+                case reduce (e1,s) of
+                      SOME(e1',s') => SOME(If(e1',e2,e3),s')  (* Riduci la condizione per prima *)
+                    | NONE => NONE
+            )
+        )
     | reduce (Deref l,s) =
-        (case lookup (s,l) of
-              SOME n => SOME(Integer n,s) (* (deref) *)
-            | NONE => NONE )
+        (
+            case lookup (s,l) of
+              SOME n => SOME(Integer n,s) (* Ottieni il valore alla locazione l *)
+            | NONE => NONE
+        )
     | reduce (Assign (l,e),s) =
-        (case e of
-            Integer n => (case update (s,(l,n)) of
-                  SOME s' => SOME(Skip, s')   (* (assign1) *)
-                | NONE => NONE)
-            | _ => (case reduce (e,s) of
-                  SOME (e',s') => SOME(Assign (l,e'), s') (* (assign2) *)
-                | NONE => NONE ) )
-    | reduce (While (e1,e2),s) = SOME( If(e1,Seq(e2,While(e1,e2)),Skip),s) (* (while) *)
-    | reduce (Skip,s) = NONE
+        (
+            case e of
+                Integer n => (
+                    case update (s,(l,n)) of
+                    SOME s' => SOME(Skip, s')   (* Assegna valore intero alla locazione, l'assegnamento è completato e si trasforma in Skip *)
+                    | NONE => NONE
+                )
+                | _ => (
+                    case reduce (e,s) of
+                    SOME (e',s') => SOME(Assign (l,e'), s') (* Riduci l'espressione per prima *)
+                    | NONE => NONE
+                )
+        )
+    | reduce (While (e1,e2),s) = SOME( If(e1,Seq(e2,While(e1,e2)),Skip),s) (* Riscrive while come if-then-else *)
+    (* NOTA: La riduzione di While usa la regola standard di riscrittura:
+       while e1 do e2 ≡ if e1 then (e2; while e1 do e2) else skip *)
+    | reduce (Skip,s) = NONE  (* Skip non si riduce *)
     | reduce (Seq (e1,e2),s) =
-        (case e1 of
-            Skip => SOME(e2,s)  (* (seq1) *)
-            | _ => ( case reduce (e1,s) of
-                  SOME (e1',s') => SOME(Seq (e1',e2), s') (* (seq2) *)
-                | NONE => NONE ) )
+        (
+            case e1 of
+                Skip => SOME(e2,s)  (* Prima espressione completata, passa alla seconda *)
+                | _ => (
+                    case reduce (e1,s) of
+                        SOME (e1',s') => SOME(Seq (e1',e2), s') (* Riduci la prima espressione *)
+                        | NONE => NONE
+                )
+        )
     | reduce (Choice(e1, e2), s) =
-        (   case (reduce(e1, s), reduce(e2, s)) of
-              (SOME(e1', s1'), SOME(e2', s2')) =>
-                  if rand() < 0.5 then SOME(e1', s1')
-                                  else SOME(e2', s2')
-              |(SOME(e1', s1'), NONE) => SOME(e1', s1')
-              |(NONE, SOME(e2', s2')) => SOME(e2', s2')
-              |(NONE, NONE) => NONE
+        (  (* Scelta single thread, solo un ramo viene eseguito se entrambi possono fare uno step *)
+            case (reduce(e1, s), reduce(e2, s)) of
+                (SOME(e1', s1'), SOME(e2', s2')) =>
+                (* Se si vuole favorire un ramo, si può alterare qua la probabilità. Più 0.5 è alto più il ramo 1 è favorito *)
+                  if rand() < 0.5 then SOME(e1', s1')  (* Scegli non-deterministicamente il primo ramo *)
+                                  else SOME(e2', s2')  (* Scegli non-deterministicamente il secondo ramo *)
+
+              (* In questi casi scegli sempre quello non in deadlock *)
+              |(SOME(e1', s1'), NONE) => SOME(e1', s1')  (* Solo il primo ramo può ridursi *)
+              |(NONE, SOME(e2', s2')) => SOME(e2', s2')  (* Solo il secondo ramo può ridursi *)
+              |(NONE, NONE) => NONE  (* Nessun ramo può ridursi *)
         )
     | reduce (Parallel(e1, e2), s) =
-      ( case e1 of 
-          Skip => SOME(e2, s)
-        | _ => ( case e2 of
-                    Skip => SOME(e1, s)
-                  | _ => case(reduce(e1, s), reduce(e2, s)) of
-                            (SOME(e1', s1'), SOME(e2', s2')) => if rand() < 0.5 then SOME(Parallel(e1', e2), s1')
-                                                                                else SOME(Parallel(e1, e2'), s2')
-                            |(SOME(e1', s1'), NONE) => SOME(e1', s1')
-                            |(NONE, SOME(e2', s2')) => SOME(e2', s2')
-                            |(NONE, NONE) => NONE
-            )
-      )
+        (
+            (* Scelta multi thread, i processi sono eseguiti tutti *)
+            case e1 of
+            Skip => SOME(e2, s)  (* Primo processo completato, continua con il secondo *)
+            | _ => (
+                case e2 of
+                    Skip => SOME(e1, s)  (* Secondo processo completato, continua con il primo *)
+                    | _ => case(reduce(e1, s), reduce(e2, s)) of
+                                (SOME(e1', s1'), SOME(e2', s2')) =>
+                                    (* Per favorire un processo, si può alterare la probabilità
+                                    if rand() < 0.8 then SOME(Parallel(e1', e2), s1')  (* Favorisce il primo processo con probabilità 80% *)
+                                    Per simulare un modello a turni, si potrebbe memorizzare il processo appena eseguito e favorire l'altro *)
+                                    if rand() < 0.5 then SOME(Parallel(e1', e2), s1')  (* Riduci non-deterministicamente il primo processo *)
+                                                    else SOME(Parallel(e1, e2'), s2')  (* Riduci non-deterministicamente il secondo processo *)
+                                
+                                (* In questi casi scegli sempre quello non in deadlock *)
+                                |(SOME(e1', s1'), NONE) => SOME(Parallel(e1', e2), s1')  (* Solo il primo processo può ridursi *)
+                                |(NONE, SOME(e2', s2')) => SOME(Parallel(e1, e2'), s2')  (* Solo il secondo processo può ridursi *)
+                                |(NONE, NONE) => NONE  (* Nessun processo può ridursi *)
+                )
+        )
     | reduce(Await(e1, e2), s) =
-        let 
-            fun evaluate(e, s) = case reduce(e, s) of 
+        (* Funzione ausiliaria per valutare completamente un'espressione fino a un valore *)
+        let fun evaluate(e, s) = case reduce(e, s) of
                                     NONE => (e, s)
-                                  | SOME(e', s') => evaluate(e', s')
-        in
-          ( case evaluate(e1, s) of
-              (Boolean true, s') => ( case evaluate(e2, s') of
-                                        (Skip, s'') => SOME(Skip, s'')
-                                      | _ => SOME(Await(e1, e2), s)
-                                  )
-              |(Boolean false, s') => SOME(Await(e1, e2), s)
-              | _ => NONE
-          )
+                                    | SOME(e', s') => evaluate(e', s')
+        in (
+            case evaluate(e1, s) of
+                (* Vi è busy waiting, quindi si aspetta che e1 diventi true *)
+                (Boolean true, s') => (
+                    (* Se la condizione è vera, posso provare ad eseguire il blocco protetto *)
+                    case evaluate(e2, s') of
+                        (Skip, s'') => SOME(Skip, s'')  (* Blocco protetto completato, ovvero e2 va direttamente a Skip *)
+                        | _ => SOME(Await(e1, e2), s)  (* Blocco protetto bloccato, riprova *)
+                )
+                | (Boolean false, s') => SOME(Await(e1, e2), s)  (* Condizione falsa, riprova *)
+                | _ => NONE  (* Condizione non booleana *)
+        )
         end
+    (* L'await garantisce l'atomicità valutando completamente e2 solo quando e1 è vera.
+       La semantica garantisce che o tutto e2 viene eseguito o niente di esso, senza interleaving *)
+    (* Per implementare un timeout sull'await, si potrebbe aggiungere un contatore
+       e dopo un certo numero di tentativi falliti, permettere l'esecuzione di altri processi *)
     ;
 
-(* now define the many-step evaluation function
-evaluate : expr * store -> (expr * store) option
-which takes a configuration (e,s) and returns the unique (e',s')
-such that (e,s) -->* (e',s') -/->. *)
-
+(* Valuta un'espressione a un valore applicando ripetutamente reduce *)
+(* Semantica Operazionale Small Step *)
 fun evaluate (e,s) = case reduce (e,s) of
-      NONE => (e,s)
-    | SOME (e',s') => evaluate (e',s')
+      NONE => (e,s)  (* Nessuna ulteriore riduzione possibile *)
+    | SOME (e',s') => evaluate (e',s')  (* Continua la riduzione *)
 
-(* **********************************)
-(* typing                           *)
-(* **********************************)
-
-(* types *)
-
+(* Tipi per il type checker *)
 datatype type_L1 =
-      int
-    | unit
-    | bool
-    | proc
+      int    (* Tipo intero *)
+    | unit   (* Tipo unità (void) *)
+    | bool   (* Tipo booleano *)
+    | proc   (* Tipo processo *)
 
+(* Tipi delle locazioni *)
 datatype type_loc =
-      intref
+      intref  (* Riferimento a un intero *)
 
-type typeEnv = (loc*type_loc) list
+(* Ambiente dei tipi: mappa le locazioni ai loro tipi *)
+type typeEnv = (loc * type_loc) list
 
-(* in the semantics, type environments gamma are partial functions
-from locations to the singleton set {intref}. Here, just as we did for
-stores, we represent them as a list of loc*type_loc pairs containing,
-for each l in the domain of the type environment, exactly one element
-of the form (l,intref). *)
-
-(* ****************)
-(* type inference *)
-(* ****************)
-
-(* infertype : typeEnv -> expr -> type_L1 option *)
-(* again, we depend on a uniqueness property, without which we would
-have to have infertype return a type_L1 list of all the possible types *)
-
+(* Funzione di inferenza del tipo *)
 fun infertype gamma (Integer n) = SOME int
     | infertype gamma (Boolean b) = SOME bool
     | infertype gamma (Op (e1,opr,e2))
-        = (case (infertype gamma e1, opr, infertype gamma e2) of
-              (SOME int, Plus, SOME int) => SOME int
-            | (SOME int, GTEQ, SOME int) => SOME bool
-            | _ => NONE)
+        = (
+            case (infertype gamma e1, opr, infertype gamma e2) of
+                (SOME int, Plus, SOME int) => SOME int  (* L'addizione richiede interi, restituisce intero *)
+                | (SOME int, GTEQ, SOME int) => SOME bool  (* Il confronto richiede interi, restituisce booleano *)
+                | _ => NONE  (* Errore di tipo *)
+        )
     | infertype gamma (If (e1,e2,e3))
-        = (case (infertype gamma e1, infertype gamma e2, infertype gamma e3) of
-              (SOME bool, SOME t2, SOME t3) => (if t2=t3 then SOME t2 else NONE)
-            | _ => NONE)
+        = (
+            case (infertype gamma e1, infertype gamma e2, infertype gamma e3) of
+                (SOME bool, SOME t2, SOME t3) => (if t2 = t3 then SOME t2 else NONE)  (* La condizione deve essere booleana, i rami devono avere lo stesso tipo *)
+                | _ => NONE  (* Errore di tipo *)
+        )
     | infertype gamma (Deref l)
-        = (case lookup (gamma,l) of
-              SOME intref => SOME int
-            | NONE => NONE)
-    | infertype gamma (Assign (l,e))
-        = (case (lookup (gamma,l), infertype gamma e) of
-              (SOME intref,SOME int) => SOME unit
-            | _ => NONE)
+        = (
+            case lookup (gamma,l) of
+                SOME intref => SOME int  (* La dereferenziazione di intref restituisce int *)
+                | NONE => NONE  (* Locazione non definita *)
+        )
+    | infertype gamma (Assign (l,e)) = (
+        case (lookup (gamma,l), infertype gamma e) of
+                (SOME intref, SOME int) => SOME unit  (* L'assegnamento a intref richiede int, restituisce unit *)
+                | _ => NONE  (* Errore di tipo *)
+        )
     | infertype gamma (Skip) = SOME unit
     | infertype gamma (Seq (e1,e2))
-        = (case (infertype gamma e1, infertype gamma e2) of
-              (SOME unit, SOME t2) => SOME t2
-            | _ => NONE )
+        = (
+            case (infertype gamma e1, infertype gamma e2) of
+                (SOME unit, SOME t2) => SOME t2  (* La prima espressione deve essere unit, la sequenza ha il tipo della seconda espressione *)
+                | _ => NONE  (* Errore di tipo *)
+        )
     | infertype gamma (While (e1,e2))
-        = (case (infertype gamma e1, infertype gamma e2) of
-              (SOME bool, SOME unit) => SOME unit
-            | _ => NONE )
-    | infertype gamma (Choice(e1, e2)) =
-        (case (infertype gamma e1, infertype gamma e2) of
-            (SOME unit, SOME unit) => SOME unit
-            |_ => NONE
+        = (
+            case (infertype gamma e1, infertype gamma e2) of
+                (SOME bool, SOME unit) => SOME unit  (* La condizione deve essere booleana, il corpo deve essere unit *)
+                | _ => NONE  (* Errore di tipo *)
         )
-    | infertype gamma (Parallel(e1, e2)) =
-        ( case (infertype gamma e1, infertype gamma e2) of
-            (SOME t1, SOME t2) => if (t1 = unit orelse t1 = proc) andalso (t2 = unit orelse t2 = proc)
-                                    then SOME proc
-                                    else NONE
-            |_ => NONE
+    | infertype gamma (Choice(e1, e2))
+        = (
+            case (infertype gamma e1, infertype gamma e2) of
+                (SOME unit, SOME unit) => SOME unit  (* Entrambi i rami devono essere unit *)
+                | _ => NONE  (* Errore di tipo *)
         )
-    | infertype gamma (Await(e1, e2)) = 
-        ( case (infertype gamma e1, infertype gamma e2) of
-            (SOME bool, SOME unit) => SOME unit
-          | _ => NONE
-
+    | infertype gamma (Parallel(e1, e2))
+        = (
+            case (infertype gamma e1, infertype gamma e2) of
+                (SOME t1, SOME t2) => if (t1 = unit orelse t1 = proc) andalso (t2 = unit orelse t2 = proc)
+                                        then SOME proc  (* Entrambi i processi devono essere unit o proc, restituisce proc *)
+                                        else NONE  (* Errore di tipo *)
+                | _ => NONE  (* Errore di tipo *)
+        )
+    | infertype gamma (Await(e1, e2))
+        = (
+            case (infertype gamma e1, infertype gamma e2) of
+                (SOME bool, SOME unit) => SOME unit  (* La condizione deve essere booleana, il blocco protetto deve essere unit *)
+                | _ => NONE  (* Errore di tipo *)
         )
     ;
 
-(* ****************)
-(* pretty printer *)
-(* ****************)
-	
+(* Carica librerie per ordinamento e conversione di stringhe *)
 load "Listsort";
 load "Int";
 load "Bool";
 
+(* Funzioni di pretty-printing *)
 fun printop Plus = "+"
 |   printop GTEQ = ">=";
 
+(* Converte espressioni in stringhe per la stampa *)
 fun printexp(Integer n) = Int.toString n
 |   printexp(Boolean b) = Bool.toString b
 |   printexp(Op(e1, opr, e2)) = "(" ^ (printexp e1) ^ (printop opr) ^ (printexp e2) ^ ")"
@@ -281,68 +290,360 @@ fun printexp(Integer n) = Int.toString n
 |   printexp(Await(e1, e2)) = "await " ^ (printexp e1) ^ " protect " ^ (printexp e2) ^ " end";
 ;
 
+(* Funzione ausiliaria per stampare il contenuto dello store *)
 fun printstore' [] = ""
 |   printstore' ((l,n)::pairs) = l ^ "=" ^ (Int.toString n) ^ " " ^ (printstore' pairs)
 
+(* Stampa lo store, ordinando le locazioni alfabeticamente *)
 fun printstore pairs =
 	let val pairs' = Listsort.sort(fn ((l,n), (l', n')) => String.compare(l, l')) pairs
 	in "{" ^ printstore' pairs' ^ "}"
 	end;
 
+(* Stampa configurazione (espressione e store) *)
 fun printconf(e,s) = "< " ^ (printexp e) ^ " , " ^ (printstore s) ^ ">";
 
-fun printreduce'(e,s) = 
+(* Stampa ricorsivamente i passi di riduzione *)
+fun printreduce'(e,s) =
 	case reduce(e,s) of
 		SOME(e', s') => (TextIO.print("\n --> " ^ printconf(e', s'));
 				printreduce'(e', s'))
-	    |	NONE => (TextIO.print "\n -/-> ";
+        |	NONE => (TextIO.print "\n -/-> ";
 			if is_value e then
-				TextIO.print "(a value)\n"
+				TextIO.print "(un valore)\n"
 			else
-				TextIO.print "(stuck - not a value)" );
+				TextIO.print "(bloccato - non è un valore)" );
 
-fun printreduce(e,s) = (TextIO.print("     " ^ (printconf(e,s)));
-		      printreduce'(e,s));
+(* Stampa tutti i passi di riduzione di un'espressione *)
+fun printreduce(e,s) = (
+    TextIO.print("     " ^ (printconf(e,s)));
+    printreduce'(e,s)
+);
 
+(* Programmi di esempio *)
 
-(* *****************************)
-(* alcuni programmi di esempio *)
-(*     con i relativi store    *)
-(*    e ambienti di tipaggio   *)
-(* *****************************)
-
+(* Esempio 1: Semplice assegnamento e dereferenziazione *)
 val p1 = Seq(Assign("l1", Integer 3), Deref("l1")); (* l1 := 3; !l1 *)
-val s1 = [("l1", 1)];
-val gamma1 = [("l1", intref)];
+val s1 = [("l1", 1)];  (* Store iniziale: l1 = 1 *)
+val gamma1 = [("l1", intref)];  (* Ambiente dei tipi: l1 è un riferimento a intero *)
 
-val p2 = Seq(Assign("l1", Integer 3),                        (* l1 := 3; l2 := 0; while l1 >= 1 do l2 := !l2 + 2; l1 := !l1 - 1*)
-            Seq(Assign("l2", Integer 0), 
-                While(Op(Deref("l1"), GTEQ, Integer 1), 
-                    Seq(Assign("l2", Op(Deref("l2"), Plus, Integer 2)), 
+(* Esempio 2: Loop che aggiunge 2 a l2 per ogni valore in l1 *)
+val p2 = Seq(Assign("l1", Integer 3),
+            Seq(Assign("l2", Integer 0),
+                While(Op(Deref("l1"), GTEQ, Integer 1),
+                    Seq(Assign("l2", Op(Deref("l2"), Plus, Integer 2)),
                         Assign("l1", Op(Deref("l1"), Plus, Integer ~1))))));
-val s2 = [("l1", 0), ("l2", 0)];
-val gamma2 = [("l1", intref), ("l2", intref)];
+(* Questo programma è equivalente a:
+    l1 := 3;
+    l2 := 0;
+    while !l1 >= 1 do
+        l2 := !l2 + 2;
+        l1 := !l1 - 1
+   Alla fine, l2 conterrà 6 (2*3) *)
+val s2 = [("l1", 0), ("l2", 0)];  (* Store iniziale: l1 = 0, l2 = 0 *)
+val gamma2 = [("l1", intref), ("l2", intref)];  (* Ambiente dei tipi: l1 e l2 sono riferimenti a intero *)
 
-(* ************************)
-(* esempio per somma non  *)
-(*     deterministica     *)
-(* ************************)
+(* Esempio 3: Scelta non-deterministica tra due assegnamenti *)
 val p3 = Choice(Assign("l1", Integer 3), Assign("l1", Integer 5));
-val s3 = [("l1", 0)];
-val gamma3 = [("l1", intref)];
+(* Questo programma assegnerà a l1 o il valore 3 o il valore 5, in modo non-deterministico *)
+val s3 = [("l1", 0)];  (* Store iniziale: l1 = 0 *)
+val gamma3 = [("l1", intref)];  (* Ambiente dei tipi: l1 è un riferimento a intero *)
 
-(* ***************************)
-(* esempio per composizione  *)
-(*         parallela         *)
-(* ***************************)
+(* Esempio 4: Esecuzione parallela di due incrementi *)
 val p4 = Parallel(Assign("l1", Op(Deref("l1"), Plus, Integer 1)), Assign("l1", Op(Deref("l1"), Plus, Integer 1)));
-val s4 = [("l1", 8)]
-val gamma4 = [("l1", intref)]
+(*  Questo programma incrementa l1 di 1 in due processi paralleli. A causa dell'interleaving,
+    il valore finale di l1 potrebbe essere 9 (se i due processi eseguono entrambi la lettura di
+    l1 quando vale ancora 8) o 10 (se eseguono in sequenza). Questo illustra una potenziale race condition. *)
+val s4 = [("l1", 8)]  (* Store iniziale: l1 = 8 *)
+val gamma4 = [("l1", intref)]  (* Ambiente dei tipi: l1 è un riferimento a intero *)
 
-(* *******************)
-(* esempio per await *)
-(* *******************)
-(*lanciare con printreduce(p5, s5) più volte, e osservare come varia il numero di volte in cui il programma "non fa nulla", perché prova a lanciare la await*)
+(* Esempio 5: Esecuzione parallela con await atomico *)
 val p5 = Parallel(Assign("l", Integer 1), Await(Op(Deref("l"), GTEQ, Integer 1), Assign("l", Integer ~2)));
-val s5 = [("l", 0)]
-val gamma5 = [("l", intref)]
+(*  Questo programma ha un processo che imposta l a 1 e un altro che aspetta che l sia >= 1
+    prima di impostarlo a -2. L'await garantisce che la condizione e l'assegnamento vengano
+    eseguiti atomicamente, evitando race condition. *)
+val s5 = [("l", 0)]  (* Store iniziale: l = 0 *)
+val gamma5 = [("l", intref)]  (* Ambiente dei tipi: l è un riferimento a intero *)
+
+(*
+mutex := 1;
+x := 0;
+await mutex >= 1 protect
+    x := x + 1;
+    mutex := 0
+end
+||
+mutex := 1;
+x := 0;
+await mutex >= 1 protect
+    x := x + 2;
+    mutex := 0
+end 
+*)
+val mutexExample =
+    let
+        val initMutex = Assign("mutex", Integer 1)  (* 1 = libero, 0 = occupato *)
+        val acquireMutex = Await(Op(Deref("mutex"), GTEQ, Integer 1), Assign("mutex", Integer 0))
+        val releaseMutex = Assign("mutex", Integer 1)
+        val criticalSection1 =  Seq(acquireMutex,
+                                Seq(Assign("x", Op(Deref("x"), Plus, Integer 1)), releaseMutex))
+        val criticalSection2 =  Seq(acquireMutex,
+                                Seq(Assign("x", Op(Deref("x"), Plus, Integer 2)), releaseMutex))
+    in
+        Seq(initMutex, Parallel(criticalSection1, criticalSection2))
+    end
+val mutexStore = [("mutex", 0), ("x", 0)]
+val mutexGamma = [("mutex", intref), ("x", intref)]
+
+
+(* EXTRA: BIG STEP SEMANTICS *)
+(* La semantica big step operazionale valuta l'espressione in un solo passo, restituendo il risultato finale *)
+(* (exp, mem) => (val, mem') *)
+(* Semantica Operazionale Big Step *)
+val eval =
+    let
+        (* Funzione ausiliaria separata per implementare l'attesa attiva per Await *)
+        fun eval_await (cond, body, s) =
+            let
+                val (v1, s1) = eval' (cond, s)
+            in
+                case v1 of
+                    Boolean true => eval' (body, s1)
+                | Boolean false => 
+                    (* Nota: in una vera semantica big step, dovremmo divergere qui, ma per praticità, limitiamo le iterazioni *)
+                    let
+                        val max_iterations = 100
+                        fun try_await (0, state) = 
+                            (TextIO.print "Await timeout: raggiunto limite massimo di tentativi\n";
+                            (Skip, state))
+                        | try_await (n, state) =
+                            let
+                                val (v, state') = eval' (cond, state)
+                            in
+                                case v of
+                                Boolean true => eval' (body, state')
+                                | Boolean false => try_await (n-1, state')
+                                | _ => raise Fail "La guardia dell'await deve essere booleana"
+                            end
+                    in
+                        try_await (max_iterations, s1)
+                    end
+                | _ => raise Fail "La guardia dell'await deve essere booleana"
+            end
+    and eval' (exp, s) =
+        case exp of
+            Integer n => (Integer n, s)
+            | Boolean b => (Boolean b, s)
+            | Skip => (Skip, s)
+            | Op (e1, opr, e2) =>
+                let
+                    val (v1, s1) = eval' (e1, s)
+                    val (v2, s2) = eval' (e2, s1)
+                in
+                    case (v1, opr, v2) of
+                        (Integer n1, Plus, Integer n2) => (Integer (n1 + n2), s2)
+                        | (Integer n1, GTEQ, Integer n2) => (Boolean (n1 >= n2), s2)
+                        | _ => raise Fail "Tipo incompatibile nelle operazioni"
+                end
+            | If (e1, e2, e3) =>
+                let
+                    val (v1, s1) = eval' (e1, s)
+                in
+                    case v1 of
+                        Boolean true => eval' (e2, s1)
+                        | Boolean false => eval' (e3, s1)
+                        | _ => raise Fail "La condizione dell'if deve essere booleana"
+                end
+            | Deref l =>
+                (case lookup (s, l) of
+                SOME n => (Integer n, s)
+                | NONE => raise Fail ("Locazione non definita: " ^ l))
+            | Assign (l, e) =>
+                let
+                    val (v, s1) = eval' (e, s)
+                in
+                case v of
+                    Integer n =>
+                    (case update (s1, (l, n)) of
+                        SOME s' => (Skip, s')
+                    | NONE => raise Fail ("Impossibile aggiornare la locazione: " ^ l))
+                | _ => raise Fail "Solo valori interi possono essere assegnati"
+                end
+            | Seq (e1, e2) =>
+                let
+                    val (v1, s1) = eval' (e1, s)
+                in
+                    eval' (e2, s1)
+                end
+            | While (e1, e2) =>
+                let
+                    val (v1, s1) = eval' (e1, s)
+                in
+                    case v1 of
+                        Boolean true =>
+                            let
+                                val (_, s2) = eval' (e2, s1)
+                            in
+                                eval' (While (e1, e2), s2)
+                            end
+                        | Boolean false => (Skip, s1)
+                        | _ => raise Fail "La condizione del while deve essere booleana"
+                end
+            | Choice (e1, e2) =>
+                if rand() < 0.5 then eval' (e1, s) else eval' (e2, s)
+            | Parallel (e1, e2) =>
+                (* L'implementazione in big step non cattura la vera concorrenza, ma fornisce una delle possibili esecuzioni sequenziali *)
+                let
+                    (* In questo caso facciamo prima e1 e poi e2 *)
+                    val (v1, s1) = eval' (e1, s)
+                    val (v2, s2) = eval' (e2, s1)
+                in
+                    (Skip, s2)
+                end
+            | Await (e1, e2) => eval_await (e1, e2, s)
+    in
+        eval'
+end;
+
+fun comparaSemantiche (nome, exp, store) =
+    let
+        val _ = TextIO.print("\n---------- " ^ nome ^ " ----------\n")
+        
+        (* Small-Step *)
+        val (smallRis, smallStore) = evaluate(exp, store)
+        val smallResult = "Small-step: " ^ printexp(smallRis) ^ " con store " ^ printstore(smallStore)
+        
+        (* Big-Step *)
+        val (bigRis, bigStore) = eval(exp, store)
+        val bigResult = "Big-step: " ^ printexp(bigRis) ^ " con store " ^ printstore(bigStore)
+        
+        val same = (printexp(smallRis) = printexp(bigRis) andalso 
+                    printstore(smallStore) = printstore(bigStore))
+        val comparison = if same then "I risultati coincidono!" else "I risultati differiscono!"
+    in
+        (
+            TextIO.print(smallResult ^ "\n");
+            TextIO.print(bigResult ^ "\n");
+            TextIO.print(comparison ^ "\n")
+        )
+    end;
+
+
+(* 1. Operazioni Aritmetiche Semplici *)
+val test1 = Op(Integer 5, Plus, Integer 3);  (* 5 + 3 *)
+val store1 = [];
+comparaSemantiche("Operazioni Aritmetiche Semplici", test1, store1);
+
+(* 2. Assegnamento e Dereferenziamento *)
+val test2 = Seq(
+                Assign("x", Integer 10), 
+                Deref("x")
+            );  (* x := 10; !x *)
+val store2 = [("x", 0)];
+comparaSemantiche("Assegnamento e Dereferenziamento", test2, store2);
+
+(* 3. Esecuzione Sequenziale *)
+val test3 = Seq(
+                Assign("x", Integer 5), 
+                Seq(
+                    Assign("y", Integer 10),
+                    Assign("z", Op(Deref("x"), Plus, Deref("y")))
+                )
+            );
+val store3 = [("x", 0), ("y", 0), ("z", 0)];
+comparaSemantiche("Esecuzione Sequenziale", test3, store3);
+
+(* 4. Condizionale (Ramo Vero) *)
+val test4 = If(Op(Integer 5, GTEQ, Integer 3), 
+                Assign("x", Integer 10), 
+                Assign("x", Integer 20)
+            );
+val store4 = [("x", 0)];
+comparaSemantiche("Condizionale (Ramo Vero)", test4, store4);
+
+(* 5. Somma tramite While *)
+val test5 = Seq(
+                Assign("i", Integer 3),
+                Seq(
+                    Assign("sum", Integer 0),
+                    While(Op(Deref("i"), GTEQ, Integer 1),
+                        Seq(
+                            Assign("sum", Op(Deref("sum"), Plus, Deref("i"))),
+                            Assign("i", Op(Deref("i"), Plus, Integer ~1))
+                        )
+                    )
+                )
+            );
+val store5 = [("i", 0), ("sum", 0)];
+comparaSemantiche("Somma tramite While", test5, store5);
+
+(* 6. Scelta non deterministica *)
+val test6 = Seq(
+                Assign("x", Integer 0),
+                Choice(
+                    Assign("x", Integer 1), 
+                    Assign("x", Integer 2)
+                )
+            );
+val store6 = [("x", 0)];
+comparaSemantiche("Scelta non deterministica", test6, store6);
+
+(* 7. Esecuzione Parallela (Race Condition) *)
+val test7 = Parallel(
+                Assign("x", Op(Deref("x"), Plus, Integer 1)),
+                Assign("x", Op(Deref("x"), Plus, Integer 2))
+            );
+val store7 = [("x", 0)];
+comparaSemantiche("Esecuzione Parallela (Race Condition)", test7, store7);
+
+(* 8. Await con condizione *)
+val test8 = Seq(
+                Parallel(
+                    Assign("flag", Integer 1),
+                    Await(Op(Deref("flag"), GTEQ, Integer 1),
+                        Seq(
+                            Assign("x", Integer 42),
+                            Assign("flag", Integer 0)
+                        )
+                    )
+                ),
+                Deref("x")
+            );
+val store8 = [("flag", 0), ("x", 0)];
+comparaSemantiche("Await con condizione", test8, store8);
+
+(* 9. Aggiornamenti simultanei protetti da Mutex *)
+val test9 = 
+    let
+        val initVars = Seq(Assign("mutex", Integer 1), Assign("count", Integer 0))
+        val process1 = 
+            Seq(
+                Await(Op(Deref("mutex"), GTEQ, Integer 1), 
+                    Seq(
+                        Assign("mutex", Integer 0),
+                        Seq(
+                            Assign("count", Op(Deref("count"), Plus, Integer 1)),
+                            Assign("mutex", Integer 1)
+                        )
+                    )
+                ),
+                Skip
+            )
+        val process2 = 
+            Seq(
+                Await(Op(Deref("mutex"), GTEQ, Integer 1), 
+                    Seq(
+                        Assign("mutex", Integer 0),
+                        Seq(
+                            Assign("count", Op(Deref("count"), Plus, Integer 2)),
+                            Assign("mutex", Integer 1)
+                        )
+                    )
+                ),
+                Skip
+            )
+    in
+        Seq(initVars, Parallel(process1, process2))
+    end;
+val store9 = [("mutex", 0), ("count", 0)];
+comparaSemantiche("Aggiornamenti simultanei protetti da Mutex", test9, store9);
