@@ -14,6 +14,7 @@ datatype type_L1 =
         | unit   (* Tipo unità (void) *)
         | bool   (* Tipo booleano *)
         | Arrow of type_L1 * type_L1  (* Tipo funzione T1 -> T2 *)
+        | RecordType of (string * type_L1) list  (* Tipo record: lista ordinata di (etichetta, tipo) *)
 
 (* Operazioni supportate nel linguaggio *)
 datatype oper = Plus    (* Operazione di addizione *)
@@ -33,6 +34,8 @@ datatype expr =
     | Choice of expr * expr     (* Scelta non-deterministica (e1 ⊕ e2) *)
     | Parallel of expr * expr   (* Esecuzione parallela (e1 || e2) *)
     | Await of expr * expr      (* Esecuzione atomica con guardia (await e1 protect e2 end) *)
+        | Record of (string * expr) list  (* Record: ordered list of label = expr *)
+        | Proj of string * expr          (* Projection: #label e *)
     | Var of string                         (* Variabile x *)
     | Fn of string * type_L1 * expr         (* fn x : T => e *)
     | App of expr * expr                    (* Applicatione di funzione e1 e2 *)
@@ -44,6 +47,7 @@ fun is_value (Integer n) = true
     | is_value (Boolean b) = true
     | is_value (Skip) = true
     | is_value (Fn (x, t, e)) = true  (* Le funzioni sono valori *)
+    | is_value (Record fields) = List.all (fn (_,e) => is_value e) fields
     | is_value _ = false
 
 fun subst v x (Integer n) = Integer n (* Sostituzione di variabili: sostituisce x con v nell'espressione *)
@@ -66,6 +70,8 @@ fun subst v x (Integer n) = Integer n (* Sostituzione di variabili: sostituisce 
     | subst v x (Let (y, t, e1, e2)) =
         if x = y then Let (y, t, subst v x e1, e2)  (* x è riassegnato in e2 *)
         else Let (y, t, subst v x e1, subst v x e2) (* sostituisci in entrambi *)
+    | subst v x (Record fields) = Record (List.map (fn (lab, e) => (lab, subst v x e)) fields)
+    | subst v x (Proj (lab, e)) = Proj (lab, subst v x e)
     ;
 
 
@@ -83,6 +89,21 @@ fun arg_type_of_value (Integer _) = SOME int
     | arg_type_of_value (Boolean _) = SOME bool
     | arg_type_of_value Skip = SOME unit
     | arg_type_of_value (Fn (_, t, _)) = SOME t
+    | arg_type_of_value (Record fields) =
+        (* Rappresenta il 'tipo' di un valore di record come RecordType con i tipi di argomento runtime annotati dei campi.
+           Nota: viene utilizzato solo per verificare l'applicazione della funzione in cui i tipi di parametro sono semplici; 
+           restituisce NONE se un campo ha un tipo di argomento sconosciuto. *)
+        let
+            fun gather [] acc = SOME (rev acc)
+                            | gather ((l,v)::rest) acc = (
+                                        case arg_type_of_value v of
+                                                SOME t => gather rest ((l, t)::acc)
+                                            | NONE => NONE)
+        in
+            (case gather fields [] of
+                SOME ts => SOME (RecordType ts)
+              | NONE => NONE)
+        end
     | arg_type_of_value _ = NONE
 
 (* Helper per stampare un nome umano leggibile per un tipo_L1 *)
@@ -90,6 +111,14 @@ fun type_name int = "int"
     | type_name bool = "bool"
     | type_name unit = "unit"
     | type_name (Arrow (t1, t2)) = type_name t1 ^ " -> " ^ (type_name t2)
+    | type_name (RecordType fields) =
+        let
+            fun fld_to_str [] = ""
+              | fld_to_str ((l,t)::[]) = l ^ " : " ^ (type_name t)
+              | fld_to_str ((l,t)::rest) = l ^ " : " ^ (type_name t) ^ ", " ^ fld_to_str rest
+        in
+            "{ " ^ fld_to_str fields ^ " }"
+        end
 
 (* Helper che centralizza il controllo del tipo dell'argomento e l'applicazione (beta-reduction).
      Riceve: la funzione Fn(x,t,body), l'argomento valore v e lo store s.
@@ -271,6 +300,60 @@ fun reduce (Integer n,s) = NONE  (* Gli int non si riducono *)
                     | NONE => NONE
                 )
         )
+    | reduce (Record fields, s) =
+        (
+            (* Valuta i campi da sinistra a destra. Se un campo non è un valore, riducilo. *)
+            let
+                fun reduce_fields [] = NONE
+                  | reduce_fields ((lab,e)::rest) =
+                        if is_value e then (
+                            case reduce_fields rest of
+                                NONE => NONE
+                              | SOME rest' => SOME ((lab,e)::rest')
+                        ) else (
+                            case reduce (e,s) of
+                                SOME (e', s') => SOME ((lab,e')::rest)
+                              | NONE => NONE
+                        )
+            in
+                case fields of
+                    [] => SOME (Record [], s)
+                  | _ => (
+                        (* We try to evaluate leftmost non-value field by delegating to reduce_fields. *)
+                        let
+                            fun aux acc [] = NONE
+                              | aux acc ((lab,e)::rest) =
+                                    if is_value e then aux (acc @ [(lab,e)]) rest
+                                    else (
+                                        case reduce (e,s) of
+                                            SOME (e', s') => SOME (Record (acc @ [(lab,e')] @ rest), s')
+                                          | NONE => NONE
+                                    )
+                        in aux [] fields
+                        end
+                    )
+            end
+        )
+    | reduce (Proj (lab, e), s) =
+        (
+            case e of
+                Record fields => (
+                    (* Trova l'etichetta nei campi (le etichette sono ordinate ma accettiamo la ricerca per nome) *)
+                    let
+                        fun find [] = NONE
+                          | find ((l,v)::rest) = if l = lab then SOME v else find rest
+                    in
+                        case find fields of
+                            SOME v => if is_value v then SOME (v, s) else NONE
+                          | NONE => raise Fail ("Label non trovata nella proiezione: " ^ lab)
+                    end
+                )
+              | _ => (
+                    case reduce (e,s) of
+                        SOME (e', s') => SOME (Proj (lab, e'), s')
+                      | NONE => NONE
+                )
+        )
     | reduce (Let (x, t, e1, e2), s) =
         if is_value e1 then
             SOME (subst e1 x e2, s)  (* Sostituisci il valore nel corpo *)
@@ -308,6 +391,14 @@ fun type_to_string int = "int"
     | type_to_string bool = "bool"
     | type_to_string unit = "unit"
     | type_to_string (Arrow (t1, t2)) = (type_to_string t1) ^ " -> " ^ (type_to_string t2)
+    | type_to_string (RecordType fields) =
+        let
+            fun fld_str [] = ""
+              | fld_str ((l,t)::[]) = l ^ " : " ^ (type_to_string t)
+              | fld_str ((l,t)::rest) = l ^ " : " ^ (type_to_string t) ^ ", " ^ fld_str rest
+        in
+            "{ " ^ fld_str fields ^ " }"
+        end
 
 
 (* Funzione di inferenza del tipo *)
@@ -368,6 +459,43 @@ fun infertype' varGamma locGamma (Integer n) = SOME int
                 (SOME bool, SOME unit) => SOME unit  (* La condizione deve essere booleana, il blocco protetto deve essere unit *)
                 | _ => NONE  (* Errore di tipo *)
         )
+    | infertype' varGamma locGamma (Record fields) =
+        (
+            (* Controlla ogni tipo di espressione del campo in ordine e raccoglie i tipi in una lista. Assicura che le etichette siano uniche all'interno di questo record. *)
+            let
+                fun check [] acc = SOME (rev acc)
+                  | check ((l,e)::rest) acc =
+                        (case infertype' varGamma locGamma e of
+                            SOME t =>
+                                (* ensure label not already present in acc or rest *)
+                                let
+                                    fun existsLabel [] = false
+                                      | existsLabel ((l',_)::xs) = (l = l') orelse existsLabel xs
+                                in
+                                    if existsLabel acc orelse existsLabel rest then NONE
+                                    else check rest ((l,t)::acc)
+                                end
+                          | NONE => NONE)
+            in
+                case check fields [] of
+                    SOME typesList => SOME (RecordType typesList)
+                  | NONE => NONE
+            end
+        )
+    | infertype' varGamma locGamma (Proj (lab, e)) =
+        (
+            case infertype' varGamma locGamma e of
+                SOME (RecordType fields) => (
+                    (* Field order matters for type equality; we must find the label at the exact position expected by its RecordType. *)
+                    let
+                        fun find [] = NONE
+                          | find ((l,t)::rest) = if l = lab then SOME t else find rest
+                    in
+                        find fields
+                    end
+                )
+              | _ => NONE
+        )
     | infertype' varGamma locGamma (Var x) = 
         lookup (varGamma, x) (* Cerca il tipo della variabile nell'ambiente delle variabili *)
     | infertype' varGamma locGamma (Fn (x, t, e)) =
@@ -414,15 +542,32 @@ fun printexp(Integer n) = Int.toString n
 |   printexp(Choice(e1, e2)) = (printexp e1) ^ " ⊕ " ^ (printexp e2)
 |   printexp(Parallel(e1, e2)) = (printexp e1) ^ " || " ^ (printexp e2)
 |   printexp(Await(e1, e2)) = "await " ^ (printexp e1) ^ " protect " ^ (printexp e2) ^ " end"
+|   printexp(Record fields) =
+        let
+            fun fld_print [] = ""
+              | fld_print ((l,e)::[]) = l ^ " = " ^ (printexp e)
+              | fld_print ((l,e)::rest) = l ^ " = " ^ (printexp e) ^ ", " ^ fld_print rest
+        in
+            "{ " ^ fld_print fields ^ " }"
+        end
 |   printexp(Var x) = x
 |   printexp(Fn(x, t, e)) = "(fn " ^ x ^ " : " ^ (printtype t) ^ " => " ^ (printexp e) ^ ")"
 |   printexp(App(e1, e2)) = "(" ^ (printexp e1) ^ " " ^ (printexp e2) ^ ")"
 |   printexp(Let(x, t, e1, e2)) = "let " ^ x ^ " : " ^ (printtype t) ^ " = " ^ (printexp e1) ^ " in " ^ (printexp e2)
+|   printexp(Proj(l, e)) = "#" ^ l ^ " " ^ (printexp e)
 
 and printtype int = "int"
     | printtype bool = "bool"
     | printtype unit = "unit"
     | printtype (Arrow (t1, t2)) = (printtype t1) ^ " -> " ^ (printtype t2)
+    | printtype (RecordType fields) =
+        let
+            fun fld_print [] = ""
+              | fld_print ((l,t)::[]) = l ^ " : " ^ (printtype t)
+              | fld_print ((l,t)::rest) = l ^ " : " ^ (printtype t) ^ ", " ^ fld_print rest
+        in
+            "{ " ^ fld_print fields ^ " }"
+        end
 ;
 
 (* Funzione ausiliaria per stampare il contenuto dello store *)
@@ -652,6 +797,30 @@ val eval =
                                 )
                             end
                         | _ => raise Fail "Applicazione non su funzione"
+                end
+            | Record fields =>
+                (* Valuta i campi in ordine big-step (da sinistra a destra) *)
+                let
+                    fun eval_fields [] st acc = (Record (rev acc), st)
+                      | eval_fields ((l,e)::rest) st acc =
+                            let val (v, st') = eval' (e, st)
+                            in eval_fields rest st' ((l,v)::acc) end
+                in
+                    eval_fields fields s []
+                end
+            | Proj (lab, e) =>
+                let
+                    val (v, s') = eval' (e, s)
+                in
+                    (case v of
+                        Record fields => (
+                            let
+                                fun find [] = raise Fail ("Label non trovata nella proiezione big-step: " ^ lab)
+                                  | find ((l,v)::rest) = if l = lab then v else find rest
+                            in (find fields, s') end
+                        )
+                      | _ => raise Fail "Proiezione su espressione non-record"
+                    )
                 end
             | Let (x, t, e1, e2) =>
                 let
@@ -901,5 +1070,27 @@ val _ = TextIO.print("\n===== Test Applicazione di Funzione con Argomento Sbagli
 val _ = printreduce(testBadApp, storeBadApp);
 
 comparaSemantiche("Applicazione di Funzione con Argomento Sbagliato", testBadApp, storeBadApp);
+
+
+(* Test con record e proiezione *)
+(* 
+let r : {flag:bool, n:int} = {flag=true, n=5} in
+    (fn rec : {flag:bool, n:int} => if #flag rec then #n rec + 1 else 0) r 
+*)
+val recordProg =
+    Let("r", RecordType [("flag", bool), ("n", int)],
+        Record([("flag", Boolean true), ("n", Integer 5)]),
+        App(
+            Fn("rec", RecordType [("flag", bool), ("n", int)],
+                If(Proj("flag", Var "rec"), Op(Proj("n", Var "rec"), Plus, Integer 1), Integer 0)
+            ),
+            Var "r"
+        )
+    );
+
+val store_recordProg = [];
+val _ = TextIO.print("\n===== Test Programma con record e proiezione =====\n");
+val _ = printreduce(recordProg, store_recordProg);
+comparaSemantiche("Programma con record e proiezione", recordProg, store_recordProg);
 
 quit();
