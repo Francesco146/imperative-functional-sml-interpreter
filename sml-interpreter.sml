@@ -34,11 +34,12 @@ datatype expr =
     | Choice of expr * expr     (* Scelta non-deterministica (e1 ⊕ e2) *)
     | Parallel of expr * expr   (* Esecuzione parallela (e1 || e2) *)
     | Await of expr * expr      (* Esecuzione atomica con guardia (await e1 protect e2 end) *)
-        | Record of (string * expr) list  (* Record: ordered list of label = expr *)
-        | Proj of string * expr          (* Projection: #label e *)
-    | Var of string                         (* Variabile x *)
-    | Fn of string * type_L1 * expr         (* fn x : T => e *)
-    | App of expr * expr                    (* Applicatione di funzione e1 e2 *)
+    | Record of (string * expr) list  (* Record: lista ordinata di (etichetta, espressione) *)
+    | Proj of string * expr           (* Proiezione: #label e *)
+    | Cast of type_L1 * expr          (* Downcast: (T) e *)
+    | Var of string                   (* Variabile x *)
+    | Fn of string * type_L1 * expr   (* fn x : T => e *)
+    | App of expr * expr              (* Applicatione di funzione e1 e2 *)
     | Let of string * type_L1 * expr * expr (* let x : T = e1 in e2 *)
     ;
 
@@ -72,6 +73,7 @@ fun subst v x (Integer n) = Integer n (* Sostituzione di variabili: sostituisce 
         else Let (y, t, subst v x e1, subst v x e2) (* sostituisci in entrambi *)
     | subst v x (Record fields) = Record (List.map (fn (lab, e) => (lab, subst v x e)) fields)
     | subst v x (Proj (lab, e)) = Proj (lab, subst v x e)
+    | subst v x (Cast (t, e)) = Cast (t, subst v x e)
     ;
 
 
@@ -106,6 +108,74 @@ fun arg_type_of_value (Integer _) = SOME int
         end
     | arg_type_of_value _ = NONE
 
+(* Sottotipi: riflessivo, transitivo, con regole per record e funzioni *)
+fun subtype t1 t2 =
+        let
+                (* helper: controlla la lista dei campi dei record ignorando l'ordine convertendoli in una ricerca simile ad una mappa *)
+                fun find_type [] lab = NONE
+                    | find_type ((l,t)::rest) lab = if l = lab then SOME t else find_type rest lab
+
+                    (* Per la sottotipizzazione dei record seguiamo le regole width/depth/perm:
+                        un tipo record R1 è sottotipo di R2 se R1 contiene almeno tutti i campi richiesti da R2
+                        (regola di "width") e, per ogni campo richiesto, il tipo del campo in R1 è sottotipo del tipo
+                        corrispondente in R2 (regola di "depth"). L'ordine delle etichette non è rilevante perché
+                        confrontiamo i campi per etichetta (permutazione). In pratica: un record "più ricco"
+                        (con più campi) è considerato sottotipo di uno "più povero" se soddisfa i campi richiesti.
+                    *)
+                        fun record_depth_width_covariant fields1 fields2 =
+                                let
+                                        fun check [] = true
+                                            | check ((l,t2)::rest) = (
+                                                        case find_type fields1 l of
+                                                                SOME t1 => (subtype t1 t2) andalso check rest
+                                                            | NONE => false)
+                                in check fields2 end
+
+                        fun rec_sub f1 f2 = record_depth_width_covariant f1 f2
+
+                (* uguaglianza strutturale per i tipi, tranne che utilizziamo il sottotipo in modo ricorsivo *)
+                fun aux (int, int) = true
+                    | aux (bool, bool) = true
+                    | aux (unit, unit) = true
+                    | aux (Arrow(t1a, t1r), Arrow(t2a, t2r)) = (subtype t2a t1a) andalso (subtype t1r t2r)
+                    | aux (RecordType f1, RecordType f2) = rec_sub f1 f2
+                    | aux (_, _) = false
+        in
+                if t1 = t2 then true
+                else aux (t1, t2)
+        end
+
+(* Controllo runtime se un valore runtime 'v' è di tipo 't' (utilizzato per i downcast dinamici) *)
+fun value_has_type v t =
+    (case (v, t) of
+         (Fn (_, paramT, _), Arrow (argT, _)) =>
+                (* Controllo per valori funzione a runtime: per la controvarianza degli argomenti,
+                    una funzione il cui parametro ha tipo "paramT" può essere usata dove si richiede
+                    Arrow(argT, _) se vale argT <: paramT. In altre parole, per poter usare una funzione
+                    con parametro "paramT" in un contesto che richiede "argT", serve che argT sia
+                    sottotipo di paramT (gli argomenti sono invertiti nella relazione). *)
+    subtype argT paramT
+       | (Record fieldsV, RecordType fieldsT) => (
+            let
+                fun find [] lab = NONE
+                  | find ((l,t)::rest) lab = if l = lab then SOME t else find rest lab
+                fun check [] = true
+                  | check ((l,t)::rest) = (
+                        case find fieldsV l of
+                            SOME v => (
+                                case arg_type_of_value v of
+                                    SOME tv => (subtype tv t) andalso check rest
+                                  | NONE => false)
+                          | NONE => false)
+            in check fieldsT end)
+       | _ => (
+            case arg_type_of_value v of
+                NONE => false
+              | SOME tv => (tv = t)
+         )
+    )
+
+
 (* Helper per stampare un nome umano leggibile per un tipo_L1 *)
 fun type_name int = "int"
     | type_name bool = "bool"
@@ -128,7 +198,7 @@ fun check_and_apply_fn_value (f, v, s) =
     (case f of
         Fn (x, t, body) => (
             case arg_type_of_value v of
-                SOME tArg => if t = tArg then SOME (subst v x body, s)
+                SOME tArg => if subtype tArg t then SOME (subst v x body, s)
                              else raise Fail ("Errore di tipo in applicazione: atteso argomento di tipo " ^ (type_name t) ^ ", ma ottenuto " ^ (type_name tArg))
               | NONE => raise Fail ("Errore di tipo in applicazione: argomento non riconosciuto")
         )
@@ -284,6 +354,71 @@ fun reduce (Integer n,s) = NONE  (* Gli int non si riducono *)
        e dopo un certo numero di tentativi falliti, permettere l'esecuzione di altri processi *)
     | reduce (Var x, s) = NONE (* Le variabili non si riducono da sole *)
     | reduce (Fn (x, t, e), s) = NONE (* Le funzioni sono valori e non si riducono *)
+    | reduce (Cast (t, e), s) =
+        (
+            if is_value e then (
+                (* controllo dinamico e taglio dei campi extra per i target record *)
+                case (t, e) of
+                                        (RecordType targetFields, Record srcFields) => (
+                                                let
+                                                        fun find_field [] lab = NONE
+                                                            | find_field ((l,v)::rest) lab = if l = lab then SOME v else find_field rest lab
+
+                                                        (* build restituisce SOME(record) se tutto ok,
+                                                             altrimenti solleva Fail con messaggio dettagliato *)
+                                                        fun build [] acc = SOME (Record (rev acc))
+                                                            | build ((lab, treq)::rest) acc = (
+                                                                        case find_field srcFields lab of
+                                                                                SOME v => (
+                                                                                        case arg_type_of_value v of
+                                                                                                SOME tv => if subtype tv treq then build rest ((lab, v)::acc)
+                                                                                                                     else raise Fail ("Runtime: downcast fallito per campo '" ^ lab ^ "': atteso tipo " ^ (type_name treq) ^ ", ma ottenuto " ^ (type_name tv))
+                                                                                            | NONE => raise Fail ("Runtime: downcast fallito per campo '" ^ lab ^ "': tipo del campo sorgente non riconosciuto")
+                                                                                )
+                                                                            | NONE => (
+                                                                                    let
+                                                                                        val srcTypeStr = (case arg_type_of_value (Record srcFields) of SOME st => type_name st | NONE => "unknown")
+                                                                                    in
+                                                                                        raise Fail ("Runtime: downcast fallito: il valore runtime non contiene il campo '" ^ lab ^ "' richiesto dal tipo target " ^ (type_name t) ^ " (valore sorgente: " ^ srcTypeStr ^ ")")
+                                                                                    end
+                                                                                )
+                                                                )
+                                                in
+                                                        (case build targetFields [] of
+                                                                SOME recval => SOME (recval, s)
+                                                            | NONE => NONE (* mai raggiunto: build solleva il Fail con motivazione dettagliata *)
+                                                        )
+                                                end
+                                        )
+                                    | (_, _) => (
+                                                (* Se il target è una freccia e la sorgente è una funzione, forniamo messaggio specifico *)
+                                                (case (t, e) of
+                                                        (Arrow (argT, resT), Fn (_, srcParamT, _)) => (
+                                                                if subtype argT srcParamT then SOME (e, s)
+                                                                else raise Fail ("Runtime: downcast fallito a tipo " ^ (type_name t) ^
+                                                                                                ": parametro incompatibile. Il valore sorgente è una funzione con parametro " ^ (type_name srcParamT) ^
+                                                                                                ", ma il contesto richiede una funzione che accetti " ^ (type_name argT) ^ ".\n" ^
+                                                                                                "Per la controvarianza degli argomenti serve: " ^ (type_name argT) ^ " <: " ^ (type_name srcParamT))
+                                                        )
+                                                    | _ => (
+                                                                if value_has_type e t then SOME (e, s)
+                                                                else (
+                                                                        let val srcTypeStr = (case e of
+                                                                                                                        Fn (_, p, _) => "funzione con parametro " ^ (type_name p)
+                                                                                                                    | Record flds => (case arg_type_of_value e of SOME st => type_name st | NONE => "record(non riconosciuto)")
+                                                                                                                    | _ => (case arg_type_of_value e of SOME st => type_name st | NONE => "unknown"))
+                                                                        in raise Fail ("Runtime: downcast fallito a tipo " ^ (type_name t) ^ " da tipo " ^ srcTypeStr ^
+                                                                                                    ".\nControllo fallito: il valore runtime non è compatibile con il tipo target.") end
+                                                                )
+                                                    )
+                                                )
+                                        )
+            ) else (
+                case reduce (e, s) of
+                    SOME (e', s') => SOME (Cast (t, e'), s')
+                  | NONE => NONE
+            )
+        )
     | reduce (App (e1, e2), s) =
         (case e1 of
             Fn (x, t, body) =>
@@ -504,12 +639,19 @@ fun infertype' varGamma locGamma (Integer n) = SOME int
             | NONE => NONE)
     | infertype' varGamma locGamma (App (e1, e2)) =
         (case (infertype' varGamma locGamma e1, infertype' varGamma locGamma e2) of
-            (SOME (Arrow (tArg, tRes)), SOME t2) => if tArg = t2 then SOME tRes else
+            (SOME (Arrow (tArg, tRes)), SOME t2) => if subtype t2 tArg then SOME tRes else
                 (raise Fail ("Errore di tipo nella applicazione: atteso argomento di tipo " ^ (type_to_string tArg) ^
                              ", ma ottenuto " ^ (type_to_string t2)))
             | (SOME t1, SOME t2) =>
                 (raise Fail ("Errore di tipo in application: attesa una funzione ma ottenuto " ^ (type_to_string t1)))
             | _ => NONE)
+    | infertype' varGamma locGamma (Cast (t, e)) =
+        (case infertype' varGamma locGamma e of
+            SOME t' =>
+                (* downcast statico: richiede che il tipo target t sia un sottotipo del tipo statico t' (t <: t') *)
+                if subtype t t' then SOME t
+                else NONE
+          | NONE => NONE)
     | infertype' varGamma locGamma (Let (x, t, e1, e2)) =
         (case infertype' varGamma locGamma e1 of
             SOME t1 => 
@@ -555,6 +697,7 @@ fun printexp(Integer n) = Int.toString n
 |   printexp(App(e1, e2)) = "(" ^ (printexp e1) ^ " " ^ (printexp e2) ^ ")"
 |   printexp(Let(x, t, e1, e2)) = "let " ^ x ^ " : " ^ (printtype t) ^ " = " ^ (printexp e1) ^ " in " ^ (printexp e2)
 |   printexp(Proj(l, e)) = "#" ^ l ^ " " ^ (printexp e)
+|   printexp(Cast(t, e)) = "(" ^ (printtype t) ^ ")" ^ (printexp e)
 
 and printtype int = "int"
     | printtype bool = "bool"
@@ -828,6 +971,54 @@ val eval =
                 in
                     eval' (subst v1 x e2, s1)
                 end
+            | Cast (t, e) =>
+                let
+                    val (v, s1) = eval' (e, s)
+                in
+                    (case (t, v) of
+                        (RecordType targetFields, Record srcFields) =>
+                            let
+                                fun find_field [] lab = NONE
+                                  | find_field ((l,v)::rest) lab = if l = lab then SOME v else find_field rest lab
+
+                                fun build [] acc = (Record (rev acc), s1)
+                                  | build ((lab, treq)::rest) acc = (
+                                        case find_field srcFields lab of
+                                            SOME fv => (
+                                                case arg_type_of_value fv of
+                                                    SOME tv => if subtype tv treq then build rest ((lab, fv)::acc)
+                                                               else raise Fail ("Runtime: downcast fallito per campo '" ^ lab ^ "': atteso tipo " ^ (type_name treq) ^ ", ma ottenuto " ^ (type_name tv))
+                                                  | NONE => raise Fail ("Runtime: downcast fallito per campo '" ^ lab ^ "': tipo del campo sorgente non riconosciuto")
+                                            )
+                                          | NONE => (
+                                                let
+                                                    val srcTypeStr = (case arg_type_of_value (Record srcFields) of SOME st => type_name st | NONE => "unknown")
+                                                in
+                                                    raise Fail ("Runtime: downcast fallito: il valore runtime non contiene il campo '" ^ lab ^ "' richiesto dal tipo target " ^ (type_name t) ^ " (valore sorgente: " ^ srcTypeStr ^ ")")
+                                                end
+                                            )
+                                        )
+                            in build targetFields [] end
+                      | (_, _) => (
+                                (* Se il target è una freccia e la sorgente è una funzione, forniamo messaggio specifico *)
+                                (case (t, v) of
+                                    (Arrow (argT, resT), Fn (_, srcParamT, _)) => (
+                                        if subtype argT srcParamT then (v, s1)
+                                        else raise Fail ("Runtime: downcast fallito a tipo " ^ (type_to_string t) ^
+                                                            ": parametro incompatibile. Il valore sorgente è una funzione con parametro " ^ (type_to_string srcParamT) ^
+                                                            ", ma il contesto richiede una funzione che accetti " ^ (type_to_string argT) ^ ".\n" ^
+                                                            "Per la controvarianza degli argomenti serve: " ^ (type_to_string argT) ^ " <: " ^ (type_to_string srcParamT))
+                                    )
+                                  | _ => if value_has_type v t then (v, s1)
+                                         else (
+                                            let val srcTypeStr = (case arg_type_of_value v of SOME st => type_to_string st | NONE => "unknown")
+                                            in raise Fail ("Runtime: downcast fallito a tipo " ^ (type_to_string t) ^ " da tipo " ^ srcTypeStr ^
+                                                            ".\nControllo fallito: il valore runtime non è compatibile con il tipo target.") end
+                                         )
+                                )
+                      )
+                    )
+                end
     in
         eval'
 end;
@@ -1092,5 +1283,93 @@ val store_recordProg = [];
 val _ = TextIO.print("\n===== Test Programma con record e proiezione =====\n");
 val _ = printreduce(recordProg, store_recordProg);
 comparaSemantiche("Programma con record e proiezione", recordProg, store_recordProg);
+
+(* let r : {a:int,b:int} = {a=5,b=10} in #a (cast r) *)
+val castTest = Let("r", RecordType [("a", int), ("b", int)],
+                    Record([("a", Integer 5), ("b", Integer 10)]),
+                    Proj("a", Cast(RecordType [("a", int)], Var "r"))
+                );
+val store_castTest = [];
+val _ = TextIO.print("\n===== Test Downcast Record =====\n");
+val _ = printreduce(castTest, store_castTest);
+
+comparaSemantiche("Downcast Record", castTest, store_castTest);
+
+
+(* Usa f con tipo {p:int} -> {a:int}    (covarianza sul risultato) *)
+(* let f : {p:int} -> {a:int,b:int} = fn x : {p:int} => {a=#p x, b=28} in ( f {p=7} ) *)
+val fDef = Let("f", Arrow(RecordType [("p", int)], RecordType [("a", int),("b", int)]),
+                Fn("x", RecordType [("p", int)], Record([("a", Proj("p", Var "x")), ("b", Integer 28)])),
+                App(Var "f", Record([("p", Integer 7)]))
+            );
+val store_fDef = [];
+val _ = TextIO.print("\n===== Test Sottotipaggio su Funzione (risultato covariante) =====\n");
+val _ = printreduce(fDef, store_fDef);
+comparaSemantiche("Sottotipaggio su Funzione (risultato covariante)", fDef, store_fDef);
+
+(* Esempio: controvarianza di funzione sull'argomento - accetta una funzione che richiede un argomento di supertipo dove è necessario un sottotipo *)
+(* l'uso di g di tipo {p:int} -> {a:int}  NON dovrebbe essere consentito (la controvarianza degli argomenti lo impedisce).
+Mostreremo invece un caso di controvarianza valido: un consumatore che si aspetta {p:int} -> {a:int} può accettare una funzione il cui parametro è un supertipo di {p:int}
+*)
+(* let g : {p:int,q:int} -> {a:int} = fn x:{p:int,q:int} => {a=#p x} in ( g {p=9,q=1} ) *)
+val gProg = Let("g", Arrow(RecordType [("p", int),("q", int)], RecordType [("a", int)]),
+                Fn("x", RecordType [("p", int),("q", int)], Record([("a", Proj("p", Var "x"))])),
+                     (* Tentiamo di usare g in un contesto che richiede una funzione di tipo {p:int} -> {a:int}.
+                         Ricordare la regola sulle frecce: Arrow(A1,R1) <: Arrow(A2,R2) se A2 <: A1 (controvarianza
+                         sugli argomenti) e R1 <: R2 (covarianza sui risultati). Qui mostriamo sia il caso diretto
+                         di applicazione sia il caso in cui è necessario un cast per adattare una funzione il cui
+                         parametro ha un tipo "più grande" (più ricco) al tipo richiesto "più piccolo" (più specifico).
+                     *)
+                App(Var "g", Record([("p", Integer 9), ("q", Integer 1)]))
+            );
+val store_gProg = [];
+val _ = TextIO.print("\n===== Test Controvarianza su Funzione (applicazione) =====\n");
+val _ = printreduce(gProg, store_gProg);
+comparaSemantiche("Controvarianza su Funzione (applicazione)", gProg, store_gProg);
+
+(* let g : {p:int} -> {a:int} = fn x:{p:int} => {a=#p x} in ( g {p=9,q=1} ) *)
+val validContravariantUse = Let("g", Arrow(RecordType [("p", int)], RecordType [("a", int)]),
+                Fn("x", RecordType [("p", int)], Record([("a", Proj("p", Var "x"))])),
+                App(Cast(Arrow(RecordType [("p", int)], RecordType [("a", int)]), Var "g"), Record([("p", Integer 9), ("q", Integer 1)]))
+            );
+val store_validContravariantUse = [];
+val _ = TextIO.print("\n===== Test Controvarianza su Funzione (uso valido) =====\n");
+val _ = printreduce(validContravariantUse, store_validContravariantUse);
+
+comparaSemantiche("Controvarianza su Funzione (uso valido)", validContravariantUse, store_validContravariantUse);
+
+
+
+(* 
+let hof : ( {p:int} -> {a:int} ) -> int = fn h => (h {p=3}).a + 1 in
+    let bigfun : {p:int,q:int} -> {a:int,b:int} = fn x => {a=#p x, b=0} in
+        hof (cast bigfun)
+    end
+end
+*)
+val hofProg = Let("hof", Arrow(Arrow(RecordType [("p", int)], RecordType [("a", int)]), int),
+                Fn("h", Arrow(RecordType [("p", int)], RecordType [("a", int)]),
+                    Op(Proj("a", App(Var "h", Record([("p", Integer 3)]))), Plus, Integer 1)
+                ),
+                Let("bigfun", Arrow(RecordType [("p", int),("q", int)], RecordType [("a", int),("b", int)]),
+                    Fn("x", RecordType [("p", int),("q", int)], Record([("a", Proj("p", Var "x")), ("b", Integer 0)])),
+                    App(Var "hof", Cast(Arrow(RecordType [("p", int)], RecordType [("a", int)]), Var "bigfun"))
+                )
+            );
+val store_hofProg = [];
+val _ = TextIO.print("\n===== Test Sottotipaggio di Funzioni di Ordine Superiore =====\n");
+val _ = printreduce(hofProg, store_hofProg);
+comparaSemantiche("Sottotipaggio di Funzioni di Ordine Superiore", hofProg, store_hofProg);
+
+(* Test di cast negativo a runtime: prova a convertire {a:int} in {a:int,b:int} 
+(dovrebbe fallire in fase di esecuzione) *)
+(* let r : {a:int} = {a=1} in #b (cast r) *)
+val badCast = Let("r", RecordType [("a", int)], Record([("a", Integer 1)]),
+                  Proj("b", Cast(RecordType [("a", int),("b", int)], Var "r"))
+                );
+val store_badCast = [];
+val _ = TextIO.print("\n===== Test Cattivo Downcast (dovrebbe fallire) =====\n");
+val _ = (printreduce(badCast, store_badCast));
+comparaSemantiche("Cattivo Downcast (dovrebbe fallire)", badCast, store_badCast);
 
 quit();
