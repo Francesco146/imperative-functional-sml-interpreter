@@ -97,6 +97,21 @@ fun subst v x (Integer n) = Integer n (* Sostituzione di variabili: sostituisce 
 (* Lo store rappresenta lo stato della memoria: una lista di coppie locazione-valore *)
 type store = (loc * int) list
 
+
+(* Helper per stampare un nome umano leggibile per un tipo_L1 *)
+fun type_name int = "int"
+    | type_name bool = "bool"
+    | type_name unit = "unit"
+    | type_name (Arrow (t1, t2)) = type_name t1 ^ " -> " ^ (type_name t2)
+    | type_name (RecordType fields) =
+        let
+            fun fld_to_str [] = ""
+              | fld_to_str ((l,t)::[]) = l ^ " : " ^ (type_name t)
+              | fld_to_str ((l,t)::rest) = l ^ " : " ^ (type_name t) ^ ", " ^ fld_to_str rest
+        in
+            "{ " ^ fld_to_str fields ^ " }"
+        end
+
 (* Helper runtime: estrai il tipo dell'argomento da un valore runtime.
      Restituisce SOME t se il valore è un valore il cui "tipo dell'argomento"
      è t (Integer -> int, Boolean -> bool, Skip -> unit, Fn -> parametro annotato)
@@ -161,6 +176,63 @@ fun subtype t1 t2 =
                 else aux (t1, t2)
         end
 
+(* Converte un valore runtime in un tipo statico di target, restituendo un valore (eventualmente tagliato).
+    Logica simile alla riduzione/valutazione di cast, ma opera esclusivamente su espressioni di valore.
+    Genera un errore in caso di valori incompatibili.
+*)
+fun value_cast_to_type (t, v) =
+    (case (t, v) of
+        (RecordType targetFields, Record srcFields) => (
+            let
+                fun find_field [] lab = NONE
+                    | find_field ((l,v)::rest) lab = if l = lab then SOME v else find_field rest lab
+                fun build [] acc = Record (rev acc)
+                    | build ((lab, treq)::rest) acc = (
+                        case find_field srcFields lab of
+                            SOME fv => (
+                                case arg_type_of_value fv of
+                                    SOME tv => 
+                                        if subtype tv treq then 
+                                            build rest ((lab, fv)::acc)
+                                        else 
+                                            raise Fail ("
+                                                Runtime: downcast fallito per campo '" ^ lab ^ "': atteso tipo " ^ (type_name treq) ^ ", ma ottenuto " ^ (type_name tv) ^ ". Valore sorgente del campo: " ^ value_to_string fv ^ "."
+                                            )
+                                    | NONE => raise Fail (
+                                        "Runtime: downcast fallito per campo '" ^ lab ^ "': tipo del campo sorgente non riconosciuto. Valore sorgente del campo: " ^ value_to_string fv ^ "."
+                                    )
+                            )
+                            | NONE => (
+                                let 
+                                    val srcTypeStr = (case arg_type_of_value (Record srcFields) of SOME st => type_name st | NONE => "sconosciuto")
+                                in 
+                                    raise Fail (
+                                        "Runtime: downcast fallito: il valore runtime non contiene il campo '" ^ lab ^ "' richiesto dal tipo target " ^ (type_name t) ^ " (valore sorgente: " ^ srcTypeStr ^ ")"
+                                    )
+                                end
+                            )
+                        )
+            in build targetFields [] end
+        )
+        | (Arrow (argT, resT), Fn (_, srcParamT, _)) => (
+            if subtype argT srcParamT then v
+            else 
+                raise Fail (
+                    "Runtime: downcast fallito a tipo " ^ (type_name t) ^ ": parametro incompatibile. Il valore sorgente è una funzione con parametro " ^ (type_name srcParamT) ^ ", ma il contesto richiede una funzione che accetti " ^ (type_name argT) ^ "."
+                )
+            )
+        | (_, _) => (
+            case arg_type_of_value v of
+                NONE => raise Fail ("Runtime: downcast fallito: argomento non riconosciuto")
+                | SOME tv => 
+                    if tv = t then v 
+                    else raise Fail (
+                        "Runtime: downcast fallito a tipo " ^ (type_name t) ^ " da tipo " ^ (type_name tv) ^ "."
+                    )
+        )
+    )
+
+
 (* Controllo runtime se un valore runtime 'v' è di tipo 't' (utilizzato per i downcast dinamici) *)
 fun value_has_type v t =
     (case (v, t) of
@@ -191,21 +263,6 @@ fun value_has_type v t =
          )
     )
 
-
-(* Helper per stampare un nome umano leggibile per un tipo_L1 *)
-fun type_name int = "int"
-    | type_name bool = "bool"
-    | type_name unit = "unit"
-    | type_name (Arrow (t1, t2)) = type_name t1 ^ " -> " ^ (type_name t2)
-    | type_name (RecordType fields) =
-        let
-            fun fld_to_str [] = ""
-              | fld_to_str ((l,t)::[]) = l ^ " : " ^ (type_name t)
-              | fld_to_str ((l,t)::rest) = l ^ " : " ^ (type_name t) ^ ", " ^ fld_to_str rest
-        in
-            "{ " ^ fld_to_str fields ^ " }"
-        end
-
 (* Helper che centralizza il controllo del tipo dell'argomento e l'applicazione (beta-reduction).
      Riceve: la funzione Fn(x,t,body), l'argomento valore v e lo store s.
      Se i tipi combaciano ritorna SOME(subst v x body, s), altrimenti solleva Fail con messaggio chiaro.
@@ -214,8 +271,13 @@ fun check_and_apply_fn_value (f, v, s) =
     (case f of
         Fn (x, t, body) => (
             case arg_type_of_value v of
-                SOME tArg => if subtype tArg t then SOME (subst v x body, s)
-                             else raise Fail ("Errore di tipo in applicazione: atteso argomento di tipo " ^ (type_name t) ^ ", ma ottenuto " ^ (type_name tArg))
+                SOME tArg => (
+                    if subtype tArg t then (
+                        (* Casta e adatta il valore di runtime al tipo di parametro in modo che la sostituzione rispetti la forma prevista del record. *)
+                        let val v' = value_cast_to_type (t, v) in SOME (subst v' x body, s) end
+                    ) else
+                        raise Fail ("Errore di tipo in applicazione: atteso argomento di tipo " ^ (type_name t) ^ ", ma ottenuto " ^ (type_name tArg))
+                )
               | NONE => raise Fail ("Errore di tipo in applicazione: argomento non riconosciuto")
         )
       | _ => raise Fail "Applicazione non su funzione"
