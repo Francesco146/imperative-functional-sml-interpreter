@@ -164,9 +164,9 @@ fun reduce (Integer n,s) = NONE  (* Gli int non si riducono *)
         )
     | reduce (Deref l,s) =
         (
-            case lookup (s,l) of
-              SOME n => SOME(Integer n,s) (* Ottieni il valore alla locazione l *)
-            | NONE => NONE
+                        case lookup (s,l) of
+                            SOME n => SOME(Integer n,s) (* Ottieni il valore alla locazione l *)
+                        | NONE => raise Fail ("Locazione non definita: " ^ l)
         )
     | reduce (Assign (l,e),s) =
         (
@@ -174,7 +174,7 @@ fun reduce (Integer n,s) = NONE  (* Gli int non si riducono *)
                 Integer n => (
                     case update (s,(l,n)) of
                     SOME s' => SOME(Skip, s')   (* Assegna valore intero alla locazione, l'assegnamento è completato e si trasforma in Skip *)
-                    | NONE => NONE
+                    | NONE => raise Fail ("Impossibile aggiornare la locazione: " ^ l)
                 )
                 | _ => (
                     case reduce (e,s) of
@@ -892,10 +892,10 @@ val _ = printreduce(testLetState, storeLetState);
 comparaSemantiche("Let con State", testLetState, storeLetState);
 
 (* Test di tipo errato: applicazione di funzione con argomento sbagliato *)
-(* let y : int = 5 in (fn x : int => x + 1) ((!y) >= 0) *)
+(* let y : int = 5 in (fn x : int => x + 1) (y >= 0) *)
 val testBadApp = Let("y", int, Integer 5,
                       App(Fn("x", int, Op(Var("x"), Plus, Integer 1)),
-                          Op(Deref("y"), GTEQ, Integer 0)));
+                          Op(Var("y"), GTEQ, Integer 0)));
 val storeBadApp = [];
 val _ = TextIO.print("\n===== Test Applicazione di Funzione con Argomento Sbagliato =====\n");
 val _ = printreduce(testBadApp, storeBadApp);
