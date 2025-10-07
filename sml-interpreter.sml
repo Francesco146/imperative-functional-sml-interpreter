@@ -824,3 +824,5 @@ val _ = TextIO.print("\n===== Test Let con State =====\n");
 val _ = printreduce(testLetState, storeLetState);
 
 comparaSemantiche("Let con State", testLetState, storeLetState);
+
+quit();
