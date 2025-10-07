@@ -8,6 +8,13 @@ fun rand() = Random.random rng;
 (* Le locazioni (variabili) sono rappresentate come stringhe *)
 type loc = string
 
+(* Tipi per il type checker *)
+datatype type_L1 =
+            int    (* Tipo intero *)
+        | unit   (* Tipo unità (void) *)
+        | bool   (* Tipo booleano *)
+        | proc   (* Tipo processo *)
+
 (* Operazioni supportate nel linguaggio *)
 datatype oper = Plus    (* Operazione di addizione *)
               | GTEQ    (* Confronto maggiore o uguale a *)
@@ -26,13 +33,42 @@ datatype expr =
     | Choice of expr * expr     (* Scelta non-deterministica (e1 ⊕ e2) *)
     | Parallel of expr * expr   (* Esecuzione parallela (e1 || e2) *)
     | Await of expr * expr      (* Esecuzione atomica con guardia (await e1 protect e2 end) *)
+    | Var of string                         (* Variabile x *)
+    | Fn of string * type_L1 * expr         (* fn x : T => e *)
+    | App of expr * expr                    (* Applicatione di funzione e1 e2 *)
+    | Let of string * type_L1 * expr * expr (* let x : T = e1 in e2 *)
     ;
 
 (* Determina se un'espressione è un valore (cioè completamente valutata) *)
 fun is_value (Integer n) = true
     | is_value (Boolean b) = true
     | is_value (Skip) = true
+    | is_value (Fn (x, t, e)) = true  (* Le funzioni sono valori *)
     | is_value _ = false
+
+fun subst v x (Integer n) = Integer n (* Sostituzione di variabili: sostituisce x con v nell'espressione *)
+    | subst v x (Boolean b) = Boolean b
+    | subst v x (Skip) = Skip
+    | subst v x (Var y) = if x = y then v else Var y (* Sostituisce solo se x corrisponde a y *)
+    | subst v x (Op (e1, opr, e2)) = Op (subst v x e1, opr, subst v x e2) (* Sostituisce ricorsivamente in entrambi gli operandi *)
+    | subst v x (If (e1, e2, e3)) = If (subst v x e1, subst v x e2, subst v x e3) (* Sostituisce ricorsivamente in condizione e rami *)
+    | subst v x (Assign (l, e)) = Assign (l, subst v x e) (* Sostituisce solo nell'espressione assegnata *)
+    | subst v x (Deref l) = Deref l
+    | subst v x (Seq (e1, e2)) = Seq (subst v x e1, subst v x e2) (* Sostituisce ricorsivamente in entrambe le espressioni *)
+    | subst v x (While (e1, e2)) = While (subst v x e1, subst v x e2) (* Sostituisce ricorsivamente in condizione e corpo *)
+    | subst v x (Choice (e1, e2)) = Choice (subst v x e1, subst v x e2) (* Sostituisce ricorsivamente in entrambi i rami *)
+    | subst v x (Parallel (e1, e2)) = Parallel (subst v x e1, subst v x e2) (* Sostituisce ricorsivamente in entrambi i processi *)
+    | subst v x (Await (e1, e2)) = Await (subst v x e1, subst v x e2) (* Sostituisce ricorsivamente in condizione e blocco protetto *)
+    | subst v x (App (e1, e2)) = App (subst v x e1, subst v x e2) (* Sostituisce ricorsivamente in funzione e argomento *)
+    | subst v x (Fn (y, t, e)) =
+        if x = y then Fn (y, t, e)   (* x è legato, nessuna sostituzione *)
+        else Fn (y, t, subst v x e)  (* sostituisci nel corpo *)
+    | subst v x (Let (y, t, e1, e2)) =
+        if x = y then Let (y, t, subst v x e1, e2)  (* x è riassegnato in e2 *)
+        else Let (y, t, subst v x e1, subst v x e2) (* sostituisci in entrambi *)
+    ;
+
+
 
 (* Lo store rappresenta lo stato della memoria: una lista di coppie locazione-valore *)
 type store = (loc * int) list
@@ -182,6 +218,35 @@ fun reduce (Integer n,s) = NONE  (* Gli int non si riducono *)
        La semantica garantisce che o tutto e2 viene eseguito o niente di esso, senza interleaving *)
     (* Per implementare un timeout sull'await, si potrebbe aggiungere un contatore
        e dopo un certo numero di tentativi falliti, permettere l'esecuzione di altri processi *)
+    | reduce (Var x, s) = NONE (* Le variabili non si riducono da sole *)
+    | reduce (Fn (x, t, e), s) = NONE (* Le funzioni sono valori e non si riducono *)
+    | reduce (App (e1, e2), s) =
+        (case e1 of
+            Fn (x, t, e) => 
+                (* e1 è una funzione, controlla se l'argomento è un valore *)
+                if is_value e2 then
+                    SOME (subst e2 x e, s)  (* Beta reduction *)
+                else
+                    (* COMPORTAMENTO CALL-BY-VALUE *)
+                    (* Riduci prima l'argomento *)
+                    (case reduce (e2, s) of
+                        SOME (e2', s') => SOME (App (e1, e2'), s')
+                        | NONE => NONE)
+            | _ => 
+                (* e1 non è ancora una funzione, riducilo *)
+                (case reduce (e1, s) of
+                    SOME (e1', s') => SOME (App (e1', e2), s')
+                    | NONE => NONE))
+    | reduce (Let (x, t, e1, e2), s) =
+        if is_value e1 then
+            SOME (subst e1 x e2, s)  (* Sostituisci il valore nel corpo *)
+        else
+            (* COMPORTAMENTO CALL-BY-VALUE *)
+            (* Riduci prima l'espressione di binding *)
+            (case reduce (e1, s) of
+                SOME (e1', s') => SOME (Let (x, t, e1', e2), s')
+                | NONE => NONE)
+
     ;
 
 (* Valuta un'espressione a un valore applicando ripetutamente reduce *)
@@ -190,13 +255,6 @@ fun evaluate (e,s) = case reduce (e,s) of
       NONE => (e,s)  (* Nessuna ulteriore riduzione possibile *)
     | SOME (e',s') => evaluate (e',s')  (* Continua la riduzione *)
 
-(* Tipi per il type checker *)
-datatype type_L1 =
-      int    (* Tipo intero *)
-    | unit   (* Tipo unità (void) *)
-    | bool   (* Tipo booleano *)
-    | proc   (* Tipo processo *)
-
 (* Tipi delle locazioni *)
 datatype type_loc =
       intref  (* Riferimento a un intero *)
@@ -204,66 +262,89 @@ datatype type_loc =
 (* Ambiente dei tipi: mappa le locazioni ai loro tipi *)
 type typeEnv = (loc * type_loc) list
 
+(* Aggiungi gli ambienti delle variabili per supportare le variabili delle funzioni *)
+(* Per prima cosa, aggiungi un nuovo tipo per gli ambienti delle variabili *)
+type varEnv = (string * type_L1) list
+
+
 (* Funzione di inferenza del tipo *)
-fun infertype gamma (Integer n) = SOME int
-    | infertype gamma (Boolean b) = SOME bool
-    | infertype gamma (Op (e1,opr,e2))
+fun infertype' varGamma locGamma (Integer n) = SOME int
+    | infertype' varGamma locGamma (Boolean b) = SOME bool
+    | infertype' varGamma locGamma (Op (e1,opr,e2))
         = (
-            case (infertype gamma e1, opr, infertype gamma e2) of
+            case (infertype' varGamma locGamma e1, opr, infertype' varGamma locGamma e2) of
                 (SOME int, Plus, SOME int) => SOME int  (* L'addizione richiede interi, restituisce intero *)
                 | (SOME int, GTEQ, SOME int) => SOME bool  (* Il confronto richiede interi, restituisce booleano *)
                 | _ => NONE  (* Errore di tipo *)
         )
-    | infertype gamma (If (e1,e2,e3))
+    | infertype' varGamma locGamma (If (e1,e2,e3))
         = (
-            case (infertype gamma e1, infertype gamma e2, infertype gamma e3) of
+            case (infertype' varGamma locGamma e1, infertype' varGamma locGamma e2, infertype' varGamma locGamma e3) of
                 (SOME bool, SOME t2, SOME t3) => (if t2 = t3 then SOME t2 else NONE)  (* La condizione deve essere booleana, i rami devono avere lo stesso tipo *)
                 | _ => NONE  (* Errore di tipo *)
         )
-    | infertype gamma (Deref l)
+    | infertype' varGamma locGamma (Deref l)
         = (
-            case lookup (gamma,l) of
+            case lookup (locGamma,l) of
                 SOME intref => SOME int  (* La dereferenziazione di intref restituisce int *)
                 | NONE => NONE  (* Locazione non definita *)
         )
-    | infertype gamma (Assign (l,e)) = (
-        case (lookup (gamma,l), infertype gamma e) of
+    | infertype' varGamma locGamma (Assign (l,e)) = (
+        case (lookup (locGamma,l), infertype' varGamma locGamma e) of
                 (SOME intref, SOME int) => SOME unit  (* L'assegnamento a intref richiede int, restituisce unit *)
                 | _ => NONE  (* Errore di tipo *)
         )
-    | infertype gamma (Skip) = SOME unit
-    | infertype gamma (Seq (e1,e2))
+    | infertype' varGamma locGamma (Skip) = SOME unit
+    | infertype' varGamma locGamma (Seq (e1,e2))
         = (
-            case (infertype gamma e1, infertype gamma e2) of
+            case (infertype' varGamma locGamma e1, infertype' varGamma locGamma e2) of
                 (SOME unit, SOME t2) => SOME t2  (* La prima espressione deve essere unit, la sequenza ha il tipo della seconda espressione *)
                 | _ => NONE  (* Errore di tipo *)
         )
-    | infertype gamma (While (e1,e2))
+    | infertype' varGamma locGamma (While (e1,e2))
         = (
-            case (infertype gamma e1, infertype gamma e2) of
+            case (infertype' varGamma locGamma e1, infertype' varGamma locGamma e2) of
                 (SOME bool, SOME unit) => SOME unit  (* La condizione deve essere booleana, il corpo deve essere unit *)
                 | _ => NONE  (* Errore di tipo *)
         )
-    | infertype gamma (Choice(e1, e2))
+    | infertype' varGamma locGamma (Choice(e1, e2))
         = (
-            case (infertype gamma e1, infertype gamma e2) of
+            case (infertype' varGamma locGamma e1, infertype' varGamma locGamma e2) of
                 (SOME unit, SOME unit) => SOME unit  (* Entrambi i rami devono essere unit *)
                 | _ => NONE  (* Errore di tipo *)
         )
-    | infertype gamma (Parallel(e1, e2))
+    | infertype' varGamma locGamma (Parallel(e1, e2))
         = (
-            case (infertype gamma e1, infertype gamma e2) of
+            case (infertype' varGamma locGamma e1, infertype' varGamma locGamma e2) of
                 (SOME t1, SOME t2) => if (t1 = unit orelse t1 = proc) andalso (t2 = unit orelse t2 = proc)
                                         then SOME proc  (* Entrambi i processi devono essere unit o proc, restituisce proc *)
                                         else NONE  (* Errore di tipo *)
                 | _ => NONE  (* Errore di tipo *)
         )
-    | infertype gamma (Await(e1, e2))
+    | infertype' varGamma locGamma (Await(e1, e2))
         = (
-            case (infertype gamma e1, infertype gamma e2) of
+            case (infertype' varGamma locGamma e1, infertype' varGamma locGamma e2) of
                 (SOME bool, SOME unit) => SOME unit  (* La condizione deve essere booleana, il blocco protetto deve essere unit *)
                 | _ => NONE  (* Errore di tipo *)
         )
+    | infertype' varGamma locGamma (Var x) = 
+        lookup (varGamma, x) (* Cerca il tipo della variabile nell'ambiente delle variabili *)
+    | infertype' varGamma locGamma (Fn (x, t, e)) =
+        (case infertype' ((x, t)::varGamma) locGamma e of
+            SOME t' => SOME proc  (* TODO: For simplicity, use proc type for functions. A full implementation would need a proper function type T1 → T2 *)
+            | NONE => NONE)
+    | infertype' varGamma locGamma (App (e1, e2)) =
+        (case (infertype' varGamma locGamma e1, infertype' varGamma locGamma e2) of
+            (SOME proc, SOME t) => SOME int  (* TODO: Simplified: assume functions return int *)
+            | _ => NONE)
+    | infertype' varGamma locGamma (Let (x, t, e1, e2)) =
+        (case infertype' varGamma locGamma e1 of
+            SOME t1 => 
+                if t = t1 then
+                    infertype' ((x, t)::varGamma) locGamma e2
+                else
+                    NONE
+            | NONE => NONE)
     ;
 
 (* Carica librerie per ordinamento e conversione di stringhe *)
@@ -284,10 +365,19 @@ fun printexp(Integer n) = Int.toString n
 |   printexp(Assign(l, e)) = l ^ ":=" ^ (printexp e)
 |   printexp(Skip) = "skip"
 |   printexp(Seq(e1, e2)) = (printexp(e1) ^ "; " ^ (printexp e2))
-|   printexp(While(e1, e2)) = "while" ^ (printexp e1) ^ " do " ^ (printexp e2)
+|   printexp(While(e1, e2)) = "while " ^ (printexp e1) ^ " do " ^ (printexp e2)
 |   printexp(Choice(e1, e2)) = (printexp e1) ^ " ⊕ " ^ (printexp e2)
 |   printexp(Parallel(e1, e2)) = (printexp e1) ^ " || " ^ (printexp e2)
-|   printexp(Await(e1, e2)) = "await " ^ (printexp e1) ^ " protect " ^ (printexp e2) ^ " end";
+|   printexp(Await(e1, e2)) = "await " ^ (printexp e1) ^ " protect " ^ (printexp e2) ^ " end"
+|   printexp(Var x) = x
+|   printexp(Fn(x, t, e)) = "(fn " ^ x ^ " : " ^ (printtype t) ^ " => " ^ (printexp e) ^ ")"
+|   printexp(App(e1, e2)) = "(" ^ (printexp e1) ^ " " ^ (printexp e2) ^ ")"
+|   printexp(Let(x, t, e1, e2)) = "let " ^ x ^ " : " ^ (printtype t) ^ " = " ^ (printexp e1) ^ " in " ^ (printexp e2)
+
+and printtype int = "int"
+    | printtype bool = "bool"
+    | printtype unit = "unit"
+    | printtype proc = "proc" (* TODO: Implement proper function types T1 → T2 *)
 ;
 
 (* Funzione ausiliaria per stampare il contenuto dello store *)
@@ -501,6 +591,27 @@ val eval =
                     (Skip, s2)
                 end
             | Await (e1, e2) => eval_await (e1, e2, s)
+            | Var x => raise Fail ("Variabile non definita: " ^ x)
+            | Fn (x, t, e) => (Fn (x, t, e), s)  (* Functions are values *)
+            | App (e1, e2) =>
+                let
+                    val (v1, s1) = eval' (e1, s)
+                in
+                    case v1 of
+                        Fn (x, t, body) =>
+                            let
+                                val (v2, s2) = eval' (e2, s1)
+                            in
+                                eval' (subst v2 x body, s2)
+                            end
+                        | _ => raise Fail "Applicazione non su funzione"
+                end
+            | Let (x, t, e1, e2) =>
+                let
+                    val (v1, s1) = eval' (e1, s)
+                in
+                    eval' (subst v1 x e2, s1)
+                end
     in
         eval'
 end;
@@ -532,6 +643,8 @@ fun comparaSemantiche (nome, exp, store) =
 (* 1. Operazioni Aritmetiche Semplici *)
 val test1 = Op(Integer 5, Plus, Integer 3);  (* 5 + 3 *)
 val store1 = [];
+val _ = TextIO.print("\n===== Test Operazioni Aritmetiche Semplici =====\n");
+val _ = printreduce(test1, store1);
 comparaSemantiche("Operazioni Aritmetiche Semplici", test1, store1);
 
 (* 2. Assegnamento e Dereferenziamento *)
@@ -540,9 +653,12 @@ val test2 = Seq(
                 Deref("x")
             );  (* x := 10; !x *)
 val store2 = [("x", 0)];
+val _ = TextIO.print("\n===== Test Assegnamento e Dereferenziamento =====\n");
+val _ = printreduce(test2, store2);
 comparaSemantiche("Assegnamento e Dereferenziamento", test2, store2);
 
 (* 3. Esecuzione Sequenziale *)
+(* x := 5; y := 10; z := (!x + !y) *)
 val test3 = Seq(
                 Assign("x", Integer 5), 
                 Seq(
@@ -551,17 +667,23 @@ val test3 = Seq(
                 )
             );
 val store3 = [("x", 0), ("y", 0), ("z", 0)];
+val _ = TextIO.print("\n===== Test Esecuzione Sequenziale =====\n");
+val _ = printreduce(test3, store3);
 comparaSemantiche("Esecuzione Sequenziale", test3, store3);
 
 (* 4. Condizionale (Ramo Vero) *)
+(* if 5 >= 3 then x := 10 else x := 20 *)
 val test4 = If(Op(Integer 5, GTEQ, Integer 3), 
                 Assign("x", Integer 10), 
                 Assign("x", Integer 20)
             );
 val store4 = [("x", 0)];
+val _ = TextIO.print("\n===== Test Condizionale (Ramo Vero) =====\n");
+val _ = printreduce(test4, store4);
 comparaSemantiche("Condizionale (Ramo Vero)", test4, store4);
 
 (* 5. Somma tramite While *)
+(* i := 3; sum := 0; while i >= 1 do sum := sum + i; i := i - 1 *)
 val test5 = Seq(
                 Assign("i", Integer 3),
                 Seq(
@@ -575,9 +697,12 @@ val test5 = Seq(
                 )
             );
 val store5 = [("i", 0), ("sum", 0)];
-comparaSemantiche("Somma tramite While", test5, store5);
+val _ = TextIO.print("\n===== Test Somma tramite While =====\n");
+val _ = printreduce(test5, store5);
+comparaSemantiche("Somma tramite While (sum = 6)", test5, store5);
 
 (* 6. Scelta non deterministica *)
+(* x := 0; (x := 1) ⊕ (x := 2) *)
 val test6 = Seq(
                 Assign("x", Integer 0),
                 Choice(
@@ -586,17 +711,23 @@ val test6 = Seq(
                 )
             );
 val store6 = [("x", 0)];
+val _ = TextIO.print("\n===== Test Scelta non deterministica =====\n");
+val _ = printreduce(test6, store6);
 comparaSemantiche("Scelta non deterministica", test6, store6);
 
 (* 7. Esecuzione Parallela (Race Condition) *)
+(* x := 0; (x := !x + 1) || (x := !x + 2) *)
 val test7 = Parallel(
                 Assign("x", Op(Deref("x"), Plus, Integer 1)),
                 Assign("x", Op(Deref("x"), Plus, Integer 2))
             );
 val store7 = [("x", 0)];
+val _ = TextIO.print("\n===== Test Esecuzione Parallela (Race Condition) =====\n");
+val _ = printreduce(test7, store7);
 comparaSemantiche("Esecuzione Parallela (Race Condition)", test7, store7);
 
 (* 8. Await con condizione *)
+(* flag := 0; (flag := 1) || await !flag >= 1 protect x := 42; flag := 0 end; !x *)
 val test8 = Seq(
                 Parallel(
                     Assign("flag", Integer 1),
@@ -610,9 +741,16 @@ val test8 = Seq(
                 Deref("x")
             );
 val store8 = [("flag", 0), ("x", 0)];
+val _ = TextIO.print("\n===== Test Await con condizione =====\n");
+val _ = printreduce(test8, store8);
 comparaSemantiche("Await con condizione", test8, store8);
 
 (* 9. Aggiornamenti simultanei protetti da Mutex *)
+(* mutex := 1; count := 0;
+   (await mutex >= 1 protect mutex := 0; count := count + 1; mutex := 1 end)
+   ||
+   (await mutex >= 1 protect mutex := 0; count := count + 2; mutex := 1 end) 
+*)
 val test9 = 
     let
         val initVars = Seq(Assign("mutex", Integer 1), Assign("count", Integer 0))
@@ -646,4 +784,43 @@ val test9 =
         Seq(initVars, Parallel(process1, process2))
     end;
 val store9 = [("mutex", 0), ("count", 0)];
+val _ = TextIO.print("\n===== Test Aggiornamenti simultanei protetti da Mutex =====\n");
+val _ = printreduce(test9, store9);
 comparaSemantiche("Aggiornamenti simultanei protetti da Mutex", test9, store9);
+
+(* let y : int = 1 + 2 in !x + y *)
+val testLet1 = Let("y", int, Op(Integer 1, Plus, Integer 2), 
+                   Op(Deref("x"), Plus, Var("y")));
+val storeLet1 = [("x", 10)];
+val _ = TextIO.print("\n===== Test Let =====\n");
+val _ = printreduce(testLet1, storeLet1);
+
+comparaSemantiche("Let", testLet1, storeLet1);
+
+(* (fn x : int => x + 1) 8 *)
+val testFn1 = App(Fn("x", int, Op(Var("x"), Plus, Integer 1)), Integer 8);
+val storeFn1 = [];
+val _ = TextIO.print("\n===== Test Applicazione di Funzione =====\n");
+val _ = printreduce(testFn1, storeFn1);
+
+comparaSemantiche("Applicazione di Funzione", testFn1, storeFn1);
+
+(* let inc : proc = fn x : int => x + 1 in inc 5 *)
+val testHOF = Let("inc", proc, 
+                  Fn("x", int, Op(Var("x"), Plus, Integer 1)),
+                  App(Var("inc"), Integer 5));
+val storeHOF = [];
+val _ = TextIO.print("\n===== Test Funzioni di ordine superiore =====\n");
+val _ = printreduce(testHOF, storeHOF);
+
+comparaSemantiche("Funzioni di ordine superiore", testHOF, storeHOF);
+
+(* let temp : int = !x in (x := temp + 10; temp) *)
+val testLetState = Let("temp", int, Deref("x"),
+                       Seq(Assign("x", Op(Var("temp"), Plus, Integer 10)),
+                           Var("temp")));
+val storeLetState = [("x", 5)];
+val _ = TextIO.print("\n===== Test Let con State =====\n");
+val _ = printreduce(testLetState, storeLetState);
+
+comparaSemantiche("Let con State", testLetState, storeLetState);
