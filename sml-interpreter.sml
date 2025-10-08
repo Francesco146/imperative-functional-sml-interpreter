@@ -42,7 +42,9 @@ datatype expr =
     | Var of string                   (* Variabile x *)
     | Fn of string * type_L1 * expr   (* fn x : T => e *)
     | App of expr * expr              (* Applicatione di funzione e1 e2 *)
+    | AppCBN of expr * expr           (* Applicatione call-by-name: non valutiamo l'argomento, sostituiamo direttamente *)
     | Let of string * type_L1 * expr * expr (* let x : T = e1 in e2 *)
+    | LetCBN of string * type_L1 * expr * expr (* let call-by-name: non valutare e1, sostituire direttamente *)
     ;
 
 (* Determina se un'espressione è un valore (cioè completamente valutata) *)
@@ -67,6 +69,73 @@ fun value_to_string (Integer n) = Int.toString n
                 end
     | value_to_string _ = "<value>"
 
+
+(* Contatore per generare nomi freschi *)
+val fresh_counter = ref 0
+fun fresh_name base = (
+        fresh_counter := !fresh_counter + 1;
+        base ^ "_" ^ Int.toString(!fresh_counter)
+)
+
+fun list_mem [] _ = false
+    | list_mem (h::t) x = (h = x) orelse list_mem t x
+
+(* union semplice che preserva elementi senza duplicati *)
+fun list_union l1 l2 =
+        let
+                fun aux [] acc = acc
+                    | aux (x::xs) acc = if list_mem acc x then aux xs acc else aux xs (x::acc)
+        in aux l1 l2 end
+
+fun list_remove [] _ = []
+    | list_remove (h::t) x = if h = x then list_remove t x else h :: list_remove t x
+
+(* Calcola le variabili libere di un'espressione *)
+fun free_vars (Integer _) = []
+    | free_vars (Boolean _) = []
+    | free_vars Skip = []
+    | free_vars (Var x) = [x]
+    | free_vars (Op (e1, _, e2)) = list_union (free_vars e1) (free_vars e2)
+    | free_vars (If (e1,e2,e3)) = list_union (free_vars e1) (list_union (free_vars e2) (free_vars e3))
+    | free_vars (Assign (_, e)) = free_vars e
+    | free_vars (Deref _) = []
+    | free_vars (Seq (e1, e2)) = list_union (free_vars e1) (free_vars e2)
+    | free_vars (While (e1, e2)) = list_union (free_vars e1) (free_vars e2)
+    | free_vars (Choice (e1, e2)) = list_union (free_vars e1) (free_vars e2)
+    | free_vars (Parallel (e1, e2)) = list_union (free_vars e1) (free_vars e2)
+    | free_vars (Await (e1, e2)) = list_union (free_vars e1) (free_vars e2)
+    | free_vars (Record fields) = List.foldl (fn ((_,e), acc) => list_union (free_vars e) acc) [] fields
+    | free_vars (Proj (_, e)) = free_vars e
+    | free_vars (Cast (_, e)) = free_vars e
+    | free_vars (Fn (x, _, e)) = list_remove (free_vars e) x
+    | free_vars (App (e1, e2)) = list_union (free_vars e1) (free_vars e2)
+    | free_vars (AppCBN (e1, e2)) = list_union (free_vars e1) (free_vars e2)
+    | free_vars (Let (x, _, e1, e2)) = list_union (free_vars e1) (list_remove (free_vars e2) x)
+    | free_vars (LetCBN (x, _, e1, e2)) = list_union (free_vars e1) (list_remove (free_vars e2) x)
+
+(* Rinomina le occorrenze libere di "oldv" in "newv" evitando di entrare in scope che shadowano la variabile *)
+fun rename_free _ _ (Integer n) = Integer n
+    | rename_free _ _ (Boolean b) = Boolean b
+    | rename_free _ _ Skip = Skip
+    | rename_free old new (Var x) = if x = old then Var new else Var x
+    | rename_free old new (Op (e1, opr, e2)) = Op (rename_free old new e1, opr, rename_free old new e2)
+    | rename_free old new (If (e1,e2,e3)) = If (rename_free old new e1, rename_free old new e2, rename_free old new e3)
+    | rename_free old new (Assign (l, e)) = Assign (l, rename_free old new e)
+    | rename_free old new (Deref l) = Deref l
+    | rename_free old new (Seq (e1, e2)) = Seq (rename_free old new e1, rename_free old new e2)
+    | rename_free old new (While (e1, e2)) = While (rename_free old new e1, rename_free old new e2)
+    | rename_free old new (Choice (e1, e2)) = Choice (rename_free old new e1, rename_free old new e2)
+    | rename_free old new (Parallel (e1, e2)) = Parallel (rename_free old new e1, rename_free old new e2)
+    | rename_free old new (Await (e1, e2)) = Await (rename_free old new e1, rename_free old new e2)
+    | rename_free old new (Record fields) = Record (List.map (fn (l,e) => (l, rename_free old new e)) fields)
+    | rename_free old new (Proj (lab, e)) = Proj (lab, rename_free old new e)
+    | rename_free old new (Cast (t, e)) = Cast (t, rename_free old new e)
+    | rename_free old new (Fn (x, t, e)) = if x = old then Fn (x, t, e) else Fn (x, t, rename_free old new e)
+    | rename_free old new (App (e1, e2)) = App (rename_free old new e1, rename_free old new e2)
+    | rename_free old new (AppCBN (e1, e2)) = AppCBN (rename_free old new e1, rename_free old new e2)
+    | rename_free old new (Let (x, t, e1, e2)) = Let (x, t, rename_free old new e1, if x = old then e2 else rename_free old new e2)
+    | rename_free old new (LetCBN (x, t, e1, e2)) = LetCBN (x, t, rename_free old new e1, if x = old then e2 else rename_free old new e2)
+
 fun subst v x (Integer n) = Integer n (* Sostituzione di variabili: sostituisce x con v nell'espressione *)
     | subst v x (Boolean b) = Boolean b
     | subst v x (Skip) = Skip
@@ -81,12 +150,38 @@ fun subst v x (Integer n) = Integer n (* Sostituzione di variabili: sostituisce 
     | subst v x (Parallel (e1, e2)) = Parallel (subst v x e1, subst v x e2) (* Sostituisce ricorsivamente in entrambi i processi *)
     | subst v x (Await (e1, e2)) = Await (subst v x e1, subst v x e2) (* Sostituisce ricorsivamente in condizione e blocco protetto *)
     | subst v x (App (e1, e2)) = App (subst v x e1, subst v x e2) (* Sostituisce ricorsivamente in funzione e argomento *)
+    | subst v x (AppCBN (e1, e2)) = AppCBN (subst v x e1, subst v x e2) (* Sostituisce anche per CBN *)
     | subst v x (Fn (y, t, e)) =
         if x = y then Fn (y, t, e)   (* x è legato, nessuna sostituzione *)
-        else Fn (y, t, subst v x e)  (* sostituisci nel corpo *)
+        else (
+            (* Se il binder y appare nelle variabili libere di v, facciamo alpha-conversion per evitare capture *)
+            if list_mem (free_vars v) y then
+                let
+                    val z = fresh_name y
+                    val e_ren = rename_free y z e
+                in Fn (z, t, subst v x e_ren) end
+            else Fn (y, t, subst v x e)
+        )
     | subst v x (Let (y, t, e1, e2)) =
         if x = y then Let (y, t, subst v x e1, e2)  (* x è riassegnato in e2 *)
-        else Let (y, t, subst v x e1, subst v x e2) (* sostituisci in entrambi *)
+        else (
+            if list_mem (free_vars v) y then
+                let
+                    val z = fresh_name y
+                    val e2_ren = rename_free y z e2
+                in Let (z, t, subst v x e1, subst v x e2_ren) end
+            else Let (y, t, subst v x e1, subst v x e2)
+        )
+    | subst v x (LetCBN (y, t, e1, e2)) =
+        if x = y then LetCBN (y, t, subst v x e1, e2)  (* x è riassegnato in e2 *)
+        else (
+            if list_mem (free_vars v) y then
+                let
+                    val z = fresh_name y
+                    val e2_ren = rename_free y z e2
+                in LetCBN (z, t, subst v x e1, subst v x e2_ren) end
+            else LetCBN (y, t, subst v x e1, subst v x e2)
+        )
     | subst v x (Record fields) = Record (List.map (fn (lab, e) => (lab, subst v x e)) fields)
     | subst v x (Proj (lab, e)) = Proj (lab, subst v x e)
     | subst v x (Cast (t, e)) = Cast (t, subst v x e)
@@ -525,6 +620,17 @@ fun reduce (Integer n,s) = NONE  (* Gli int non si riducono *)
                     | NONE => NONE
                 )
         )
+    | reduce (AppCBN (e1, e2), s) =
+        (case e1 of
+            Fn (x, t, body) =>
+                (* CBN: non valutiamo e2, sostituiamo direttamente l'espressione nel corpo *)
+                SOME (subst e2 x body, s)
+          | _ => (
+                case reduce (e1, s) of
+                    SOME (e1', s') => SOME (AppCBN (e1', e2), s')
+                  | NONE => NONE
+            )
+        )
     | reduce (Record fields, s) =
         (
             (* Valuta i campi da sinistra a destra. Se un campo non è un valore, riducilo. *)
@@ -591,6 +697,9 @@ fun reduce (Integer n,s) = NONE  (* Gli int non si riducono *)
                     | NONE => NONE
             )
 
+    | reduce (LetCBN (x, t, e1, e2), s) =
+        (* Call-by-name: sostituiamo l'espressione e1 direttamente in e2 senza valutarla *)
+        SOME (subst e1 x e2, s)
     ;
 
 (* Valuta un'espressione a un valore applicando ripetutamente reduce *)
@@ -735,6 +844,13 @@ fun infertype' varGamma locGamma (Integer n) = SOME int
             | (SOME t1, SOME t2) =>
                 (raise Fail ("Errore di tipo in application: attesa una funzione ma ottenuto " ^ (type_to_string t1)))
             | _ => NONE)
+    | infertype' varGamma locGamma (AppCBN (e1, e2)) =
+        (* Call-by-name: si usa il tipo statico dell'argomento non valutato *)
+        (case (infertype' varGamma locGamma e1, infertype' varGamma locGamma e2) of
+            (SOME (Arrow (tArg, tRes)), SOME t2) => if subtype t2 tArg then SOME tRes else
+                (raise Fail ("Errore di tipo nella applicazione CBN: atteso argomento di tipo " ^ (type_to_string tArg) ^ ", ma ottenuto " ^ (type_to_string t2)))
+            | (SOME t1, SOME t2) => (raise Fail ("Errore di tipo in application CBN: attesa una funzione ma ottenuto " ^ (type_to_string t1)))
+            | _ => NONE)
     | infertype' varGamma locGamma (Cast (t, e)) =
         (case infertype' varGamma locGamma e of
             SOME t' =>
@@ -749,6 +865,11 @@ fun infertype' varGamma locGamma (Integer n) = SOME int
                     infertype' ((x, t)::varGamma) locGamma e2
                 else
                     NONE
+            | NONE => NONE)
+    | infertype' varGamma locGamma (LetCBN (x, t, e1, e2)) =
+        (* LetCBN: accettiamo il tipo statico dell'espressione legata e proseguiamo *)
+        (case infertype' varGamma locGamma e1 of
+            SOME t1 => if t = t1 then infertype' ((x, t)::varGamma) locGamma e2 else NONE
             | NONE => NONE)
     ;
 
@@ -785,7 +906,9 @@ fun printexp(Integer n) = Int.toString n
 |   printexp(Var x) = x
 |   printexp(Fn(x, t, e)) = "(fn " ^ x ^ " : " ^ (printtype t) ^ " => " ^ (printexp e) ^ ")"
 |   printexp(App(e1, e2)) = "(" ^ (printexp e1) ^ " " ^ (printexp e2) ^ ")"
+|   printexp(AppCBN(e1, e2)) = "(CBN " ^ (printexp e1) ^ " " ^ (printexp e2) ^ ")"
 |   printexp(Let(x, t, e1, e2)) = "let " ^ x ^ " : " ^ (printtype t) ^ " = " ^ (printexp e1) ^ " in " ^ (printexp e2)
+|   printexp(LetCBN(x, t, e1, e2)) = "letCBN " ^ x ^ " : " ^ (printtype t) ^ " = " ^ (printexp e1) ^ " in " ^ (printexp e2)
 |   printexp(Proj(l, e)) = "#" ^ l ^ " " ^ (printexp e)
 |   printexp(Cast(t, e)) = "(" ^ (printtype t) ^ ")" ^ (printexp e)
 
@@ -912,37 +1035,40 @@ val mutexGamma = [("mutex", intref), ("x", intref)]
 (* La semantica big step operazionale valuta l'espressione in un solo passo, restituendo il risultato finale *)
 (* (exp, mem) => (val, mem') *)
 (* Semantica Operazionale Big Step *)
-val eval =
+
+(* Funzione ausiliaria separata per implementare l'attesa attiva per Await, condivisa
+   da entrambi i valutatori big-step (CBV e CBN). *)
+fun eval_await (cond, body, s, evaluator) =
     let
-        (* Funzione ausiliaria separata per implementare l'attesa attiva per Await *)
-        fun eval_await (cond, body, s) =
-            let
-                val (v1, s1) = eval' (cond, s)
-            in
-                case v1 of
-                    Boolean true => eval' (body, s1)
-                | Boolean false => 
+        fun eval_cond (e, st) = evaluator (e, st)
+    in
+        let
+            val (v1, s1) = eval_cond (cond, s)
+        in
+            case v1 of
+                Boolean true => evaluator (body, s1)
+              | Boolean false =>
                     (* Nota: in una vera semantica big step, dovremmo divergere qui, ma per praticità, limitiamo le iterazioni *)
                     let
                         val max_iterations = 100
-                        fun try_await (0, state) = 
-                            (TextIO.print "Await timeout: raggiunto limite massimo di tentativi\n";
-                            (Skip, state))
-                        | try_await (n, state) =
-                            let
-                                val (v, state') = eval' (cond, state)
-                            in
-                                case v of
-                                Boolean true => eval' (body, state')
-                                | Boolean false => try_await (n-1, state')
-                                | _ => raise Fail "La guardia dell'await deve essere booleana"
-                            end
-                    in
-                        try_await (max_iterations, s1)
-                    end
-                | _ => raise Fail "La guardia dell'await deve essere booleana"
-            end
-    and eval' (exp, s) =
+                        fun try_await (0, state) = (TextIO.print "Await timeout: raggiunto limite massimo di tentativi\n"; (Skip, state))
+                          | try_await (n, state) =
+                                let
+                                    val (v, state') = eval_cond (cond, state)
+                                in
+                                    case v of
+                                        Boolean true => evaluator (body, state')
+                                      | Boolean false => try_await (n-1, state')
+                                      | _ => raise Fail "La guardia dell'await deve essere booleana"
+                                end
+                    in try_await (max_iterations, s1) end
+              | _ => raise Fail "La guardia dell'await deve essere booleana"
+        end
+    end
+
+val eval =
+    let
+        fun eval' (exp, s) =
         case exp of
             Integer n => (Integer n, s)
             | Boolean b => (Boolean b, s)
@@ -1012,7 +1138,7 @@ val eval =
                 in
                     (Skip, s2)
                 end
-            | Await (e1, e2) => eval_await (e1, e2, s)
+            | Await (e1, e2) => eval_await (e1, e2, s, eval')
             | Var x => raise Fail ("Variabile non definita: " ^ x)
             | Fn (x, t, e) => (Fn (x, t, e), s)  (* Functions are values *)
             | App (e1, e2) =>
@@ -1030,6 +1156,14 @@ val eval =
                                 )
                             end
                         | _ => raise Fail "Applicazione non su funzione"
+                end
+            | AppCBN (e1, e2) =>
+                let
+                    val (v1, s1) = eval' (e1, s)
+                in
+                    case v1 of
+                        Fn (x, t, body) => eval' (subst e2 x body, s1)
+                      | _ => raise Fail "Applicazione CBN non su funzione (big-step CBV evaluator)"
                 end
             | Record fields =>
                 (* Valuta i campi in ordine big-step (da sinistra a destra) *)
@@ -1061,6 +1195,10 @@ val eval =
                 in
                     eval' (subst v1 x e2, s1)
                 end
+            | LetCBN (x, t, e1, e2) =>
+                (* Anche nel valutatore CBV big-step copriamo il caso LetCBN per esaustività; qui falliamo
+                   perché LetCBN rappresenta una semantica diversa (non valuta e1 prima di sostituire). *)
+                raise Fail "LetCBN incontrato nel valutatore CBV big-step (caso non gestito qui)"
             | Cast (t, e) =>
                 let
                     val (v, s1) = eval' (e, s)
@@ -1121,6 +1259,68 @@ val eval =
         eval'
 end;
 
+(* Valutatore big-step call-by-name (non valuta gli argomenti, sostituisce le espressioni) *)
+val eval_cbn =
+        let
+                fun eval'_cbn (exp, s) =
+                        case exp of
+                                Integer n => (Integer n, s)
+                            | Boolean b => (Boolean b, s)
+                            | Skip => (Skip, s)
+                            | Op (e1, opr, e2) =>
+                                        let
+                                                val (v1, s1) = eval'_cbn (e1, s)
+                                                val (v2, s2) = eval'_cbn (e2, s1)
+                                        in
+                                                case (v1, opr, v2) of
+                                                        (Integer n1, Plus, Integer n2) => (Integer (n1 + n2), s2)
+                                                    | (Integer n1, GTEQ, Integer n2) => (Boolean (n1 >= n2), s2)
+                                                    | _ => raise Fail "Tipo incompatibile nelle operazioni"
+                                        end
+                            | If (e1, e2, e3) =>
+                                        let val (v1, s1) = eval'_cbn (e1, s)
+                                        in case v1 of
+                                                Boolean true => eval'_cbn (e2, s1)
+                                            | Boolean false => eval'_cbn (e3, s1)
+                                            | _ => raise Fail "La condizione dell'if deve essere booleana"
+                                        end
+                            | Deref l => (case lookup (s, l) of SOME n => (Integer n, s) | NONE => raise Fail ("Locazione non definita: " ^ l))
+                            | Assign (l, e) =>
+                                        let val (v, s1) = eval'_cbn (e, s)
+                                        in case v of
+                                                Integer n => (case update (s1, (l, n)) of SOME s' => (Skip, s') | NONE => raise Fail ("Impossibile aggiornare la locazione: " ^ l))
+                                            | _ => raise Fail "Solo valori interi possono essere assegnati"
+                                        end
+                            | Seq (e1, e2) => let val (_, s1) = eval'_cbn (e1, s) in eval'_cbn (e2, s1) end
+                            | While (e1, e2) => let val (v1, s1) = eval'_cbn (e1, s) in case v1 of Boolean true => let val (_, s2) = eval'_cbn (e2, s1) in eval'_cbn (While(e1,e2), s2) end | Boolean false => (Skip, s1) | _ => raise Fail "La condizione del while deve essere booleana" end
+                            | Choice (e1, e2) => if rand() < 0.5 then eval'_cbn (e1, s) else eval'_cbn (e2, s)
+                            | Parallel (e1, e2) => let val (_, s1) = eval'_cbn (e1, s) val (_, s2) = eval'_cbn (e2, s1) in (Skip, s2) end
+                            | Await (e1, e2) => eval_await (e1, e2, s, eval'_cbn)
+                            | Var x => raise Fail ("Variabile non definita: " ^ x)
+                            | Fn (x, t, e) => (Fn (x, t, e), s)
+                            | App (e1, e2) =>
+                                        let val (v1, s1) = eval'_cbn (e1, s)
+                                        in case v1 of
+                                                Fn (x, t, body) =>
+                                                        (* In CBN non valutiamo e2: sostituiamo l'espressione e poi valutiamo il corpo *)
+                                                        eval'_cbn (subst e2 x body, s1)
+                                            | _ => raise Fail "Applicazione non su funzione"
+                                        end
+                            | AppCBN (e1, e2) =>
+                                        let val (v1, s1) = eval'_cbn (e1, s)
+                                        in case v1 of
+                                                Fn (x, t, body) => eval'_cbn (subst e2 x body, s1)
+                                            | _ => raise Fail "Applicazione CBN non su funzione"
+                                        end
+                            | Record fields => let fun eval_fields [] st acc = (Record (rev acc), st)
+                                                                        | eval_fields ((l,e)::rest) st acc = let val (v, st') = eval'_cbn (e, st) in eval_fields rest st' ((l,v)::acc) end
+                                                                in eval_fields fields s [] end
+                            | Proj (lab, e) => let val (v, s') = eval'_cbn (e, s) in case v of Record fields => let fun find [] = raise Fail ("Label non trovata nella proiezione big-step: " ^ lab) | find ((l,v)::rest) = if l = lab then v else find rest in (find fields, s') end | _ => raise Fail "Proiezione su espressione non-record" end
+                            | Let (x, t, e1, e2) => let val (v1, s1) = eval'_cbn (e1, s) in eval'_cbn (subst v1 x e2, s1) end
+                            | LetCBN (x, t, e1, e2) => eval'_cbn (subst e1 x e2, s)
+                            | Cast (t, e) => let val (v, s1) = eval'_cbn (e, s) in (case (t, v) of (RecordType targetFields, Record srcFields) => let fun find_field [] lab = NONE | find_field ((l,v)::rest) lab = if l = lab then SOME v else find_field rest lab fun build [] acc = (Record (rev acc), s1) | build ((lab, treq)::rest) acc = (case find_field srcFields lab of SOME fv => (case arg_type_of_value fv of SOME tv => if subtype tv treq then build rest ((lab, fv)::acc) else raise Fail ("Runtime: downcast fallito per campo '" ^ lab ^ "': atteso tipo " ^ (type_name treq) ^ ", ma ottenuto " ^ (type_name tv) ^ ". Valore sorgente del campo: " ^ printexp fv ^ ". Tipo target richiesto: " ^ (type_name t) ^ ".") | NONE => raise Fail ("Runtime: downcast fallito per campo '" ^ lab ^ "': tipo del campo sorgente non riconosciuto. Valore sorgente del campo: " ^ printexp fv ^ ".")) | NONE => (let val srcTypeStr = (case arg_type_of_value (Record srcFields) of SOME st => type_name st | NONE => "sconosciuto") in raise Fail ("Runtime: downcast fallito: il valore runtime non contiene il campo '" ^ lab ^ "' richiesto dal tipo target " ^ (type_name t) ^ " (valore sorgente: " ^ srcTypeStr ^ ")") end)) in build targetFields [] end | (_, _) => (case (t, v) of (Arrow (argT, resT), Fn (_, srcParamT, _)) => (if subtype argT srcParamT then (v, s1) else raise Fail ("Runtime: downcast fallito a tipo " ^ (type_to_string t) ^ ": parametro incompatibile. Il valore sorgente è una funzione con parametro " ^ (type_to_string srcParamT) ^ ", ma il contesto richiede una funzione che accetti " ^ (type_to_string argT) ^ ".\n" ^ "Per la controvarianza degli argomenti serve: " ^ (type_to_string argT) ^ " <: " ^ (type_to_string srcParamT))) | _ => if value_has_type v t then (v, s1) else (let val srcTypeStr = (case arg_type_of_value v of SOME st => type_to_string st | NONE => "sconosciuto") in raise Fail ("Runtime: downcast fallito a tipo " ^ (type_to_string t) ^ " da tipo " ^ srcTypeStr ^ ".\nValore sorgente: " ^ value_to_string v ^ ".\nControllo fallito: il valore runtime non è compatibile con il tipo target.") end))) end
+        in eval'_cbn end;
+
 fun comparaSemantiche (nome, exp, store) =
     let
         val _ = TextIO.print("\n---------- " ^ nome ^ " ----------\n")
@@ -1161,6 +1361,20 @@ fun comparaSemantiche (nome, exp, store) =
             (case bigErr of NONE => () | SOME m => TextIO.print("  Errore big-step: " ^ m ^ "\n"));
             TextIO.print(comparison ^ "\n")
         )
+    end;
+
+(* Comparatori aggiuntivi per CBN: confronta small-step (esistente) con big-step CBN *)
+fun comparaSemanticheCBN (nome, exp, store) =
+    let
+        val _ = TextIO.print("\n---------- " ^ nome ^ " (CBN) ----------\n")
+        val (smallValOpt, smallErr) = (case (evaluate(exp, store)) of (r, st) => (SOME (r, st), NONE)) handle Fail msg => (NONE, SOME msg)
+        val (cbnValOpt, cbnErr) = (case (eval_cbn(exp, store)) of (r, st) => (SOME (r, st), NONE)) handle Fail msg => (NONE, SOME msg)
+        val smallResult = (case smallValOpt of SOME (r, st) => "Small-step(CBV): " ^ printexp(r) ^ " con store " ^ printstore(st) | NONE => "Small-step(CBV): (errore)")
+        val cbnResult = (case cbnValOpt of SOME (r, st) => "Big-step(CBN): " ^ printexp(r) ^ " con store " ^ printstore(st) | NONE => "Big-step(CBN): (errore)")
+        val same = (case (smallValOpt, cbnValOpt, smallErr, cbnErr) of (SOME (r1, s1), SOME (r2, s2), NONE, NONE) => (printexp r1 = printexp r2) andalso (printstore s1 = printstore s2) | (NONE, NONE, SOME m1, SOME m2) => (m1 = m2) | _ => false)
+        val comparison = if same then "I risultati coincidono (CBV vs CBN)!" else "I risultati differiscono (CBV vs CBN)!"
+    in
+        (TextIO.print(smallResult ^ "\n"); (case smallErr of NONE => () | SOME m => TextIO.print("  Errore small-step: " ^ m ^ "\n")); TextIO.print(cbnResult ^ "\n"); (case cbnErr of NONE => () | SOME m => TextIO.print("  Errore CBN: " ^ m ^ "\n")); TextIO.print(comparison ^ "\n"))
     end;
 
 
@@ -1467,5 +1681,79 @@ val store_badCast = [];
 val _ = TextIO.print("\n===== Test Cattivo Downcast (dovrebbe fallire) =====\n");
 val _ = (printreduce(badCast, store_badCast));
 comparaSemantiche("Cattivo Downcast (dovrebbe fallire)", badCast, store_badCast);
+
+
+(* 1) Let vs LetCBN: con call-by-value il valore viene valutato e poi sostituito;
+    con call-by-name l'espressione viene sostituita direttamente.
+    Qui mostriamo un esempio con record che ha campi extra: in CBN la
+    sostituzione mantiene il record intero (poi proiezioni funzionano),
+    mentre in CBV possiamo fare un cast prima di passarlo se necessario.
+*)
+val testLetCBN = LetCBN("g", Arrow(RecordType [("p", int)], RecordType [("a", int)]),
+              Fn("x", RecordType [("p", int)], Record([("a", Proj("p", Var "x"))])),
+              AppCBN(Var "g", Record([("p", Integer 9), ("q", Integer 1)]))
+            );
+val store_testLetCBN = [];
+val _ = TextIO.print("\n===== Test LetCBN/AppCBN (esempio controvarianza) =====\n");
+val _ = printreduce(testLetCBN, store_testLetCBN);
+comparaSemanticheCBN("Controvarianza CBN esempio", testLetCBN, store_testLetCBN);
+
+(* 2) Confronto esplicito tra CBV e CBN su un esempio semplice di sostituzione non valutata *)
+val cbv_vs_cbn_let = Let("y", RecordType [("a", int)], Record([("a", Integer 1), ("b", Integer 2)]), Proj("a", Var "y"));
+val cbn_vs_cbv_letcbn = LetCBN("y", RecordType [("a", int)], Record([("a", Integer 1), ("b", Integer 2)]), Proj("a", Var "y"));
+val _ = TextIO.print("\n===== Confronto CBV vs CBN su let/letcbn =====\n");
+val _ = printreduce(cbv_vs_cbn_let, []);
+val _ = printreduce(cbn_vs_cbv_letcbn, []);
+comparaSemantiche("CBV let vs CBN letcbn (esempio semplice)", cbv_vs_cbn_let, []);
+comparaSemanticheCBN("CBV vs CBN (letcbn) confronto", cbn_vs_cbv_letcbn, []);
+
+(* ================================ *)
+(* Test alpha-conversion per subst *)
+(* Dimostriamo che la sostituzione evita la cattura: sostituiamo (Var "y") in (fn x => fn y => x)
+    se non ci fosse alpha-conversion otterremmo una cattura; con alpha-conversion il binder interno viene rinominato. *)
+val alpha_test = App(Fn("f", Arrow(int,int), Fn("x", int, Fn("y", int, Var "x"))), Var "z");
+(* Ma costruire un vero test che mostri capture richiede una sostituzione manuale: proviamo (fn x => fn y => x) [y := Var "y2"] *)
+val capture_prog = AppCBN(Fn("x", int, Fn("y", int, Var "x")), Var "y");
+(* Dopo la beta-reduction naive avremmo Fn("y", int, Var "y") che sarebbe catturato; con alpha-conversion il binder interno verrà rinominato. *)
+val _ = TextIO.print("\n===== Test Alpha-conversion (evitare cattura) =====\n");
+val _ = printreduce(capture_prog, []);
+
+(* Esplicito test che mostra differenza CBV vs CBN con effetti collaterali: un argomento che incrementa una locazione *)
+(* arg := (x := x + 1; !x) *)
+(* La variabte CBN duplica l'argomento, causando l'incremento di avvenire più volte se sostituito non valutato. *)
+(* Utilizziamo una locazione globale "a" nello store e costruiamo due programmi: uno utilizza CBV (App) e uno utilizza CBN (AppCBN). *)
+
+(* CBV: valuta l'argomento una sola volta, quindi calcola x + x -> incrementa una volta
+   CBN: sostituisce l'argomento non valutato in entrambe le occorrenze di x -> incrementa due volte *)
+
+(* 
+a := 0; 
+(fn x:int => x + x) ( (a := a + 1); !a ) 
+*)
+val cbv_arg_prog = Seq(
+    Assign("a", Integer 0),
+    App(Fn("x", int, Op(Var("x"), Plus, Var("x"))),
+        Seq(Assign("a", Op(Deref("a"), Plus, Integer 1)), Deref("a"))
+    )
+);
+
+(*
+a := 0;
+( CBN: fn x:int => x + x ) ( (a := a + 1); !a )
+*)
+val cbn_arg_prog = Seq(
+    Assign("a", Integer 0),
+    AppCBN(Fn("x", int, Op(Var("x"), Plus, Var("x"))),
+        Seq(
+            Assign("a", Op(Deref("a"), Plus, Integer 1)), Deref("a")
+        )
+    )
+);
+
+val _ = TextIO.print("\n===== Test CBV vs CBN con effetti collaterali =====\n");
+val _ = (printreduce(cbv_arg_prog, [("a",0)]));
+val _ = (printreduce(cbn_arg_prog, [("a",0)]));
+comparaSemantiche("CBV arg effects", cbv_arg_prog, [("a",0)]);
+comparaSemanticheCBN("CBN arg effects", cbn_arg_prog, [("a",0)]);
 
 quit();
