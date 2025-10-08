@@ -687,7 +687,10 @@ fun reduce (Integer n,s) = NONE  (* Gli int non si riducono *)
         )
     | reduce (Let (x, t, e1, e2), s) =
         if is_value e1 then
-            SOME (subst e1 x e2, s)  (* Sostituisci il valore nel corpo *)
+            (* Sostituzione CBV: prima adattiamo/ritagliamo il valore al tipo annotato t per rispettare il binding statico. *)
+            let
+                val vcast = value_cast_to_type (t, e1)
+            in SOME (subst vcast x e2, s) end
         else
             (* COMPORTAMENTO CALL-BY-VALUE *)
             (* Riduci prima l'espressione di binding *)
@@ -1193,7 +1196,8 @@ val eval =
                 let
                     val (v1, s1) = eval' (e1, s)
                 in
-                    eval' (subst v1 x e2, s1)
+                    (* Adattiamo il valore v1 al tipo dichiarato t prima di sostituire. *)
+                    let val vcast = value_cast_to_type (t, v1) in eval' (subst vcast x e2, s1) end
                 end
             | LetCBN (x, t, e1, e2) =>
                 (* Anche nel valutatore CBV big-step copriamo il caso LetCBN per esaustività; qui falliamo
