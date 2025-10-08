@@ -1,0 +1,31 @@
+(* AST e operatori *)
+
+structure Syntax = struct
+    (* Operazioni supportate nel linguaggio *)
+    datatype oper = Plus    (* Operazione di addizione *)
+                | GTEQ    (* Confronto maggiore o uguale a *)
+
+    (* L'albero di sintassi astratta del linguaggio *)
+    datatype expr =
+        Integer of int                             (* Letterale intero (es. 5) *)
+        | Boolean of bool                          (* Letterale booleano (es. true) *)
+        | Op of expr * oper * expr                 (* Operazione binaria (es. x + y) *)
+        | If of expr * expr * expr                 (* Espressione condizionale (if e1 then e2 else e3) *)
+        | Assign of string * expr                  (* Assegnamento (x := e) *)
+        | Deref of string                          (* Dereferenziazione/accesso alla variabile (!x) *)
+        | Skip                                     (* Istruzione nulla *)
+        | Seq of expr * expr                       (* Composizione sequenziale (e1; e2) *)
+        | While of expr * expr                     (* Ciclo while (while e1 do e2) *)
+        | Choice of expr * expr                    (* Scelta non-deterministica (e1 ⊕ e2) *)
+        | Parallel of expr * expr                  (* Esecuzione parallela (e1 || e2) *)
+        | Await of expr * expr                     (* Esecuzione atomica con guardia (await e1 protect e2 end) *)
+        | Record of (string * expr) list           (* Record: lista ordinata di (etichetta, espressione) *)
+        | Proj of string * expr                    (* Proiezione: #label e *)
+        | Cast of type_L1 * expr                   (* Downcast: (T) e *)
+        | Var of string                            (* Variabile x *)
+        | Fn of string * type_L1 * expr            (* fn x : T => e *)
+        | App of expr * expr                       (* Applicazione di funzione e1 e2 *)
+        | AppCBN of expr * expr                    (* Applicazione call-by-name: non valutiamo l'argomento, sostituiamo direttamente *)
+        | Let of string * type_L1 * expr * expr    (* let x : T = e1 in e2 *)
+        | LetCBN of string * type_L1 * expr * expr (* let call-by-name: non valutare e1, sostituire direttamente *)
+end;
