@@ -25,51 +25,15 @@ L'interprete implementa:
 L'interprete è organizzato secondo un'architettura **stratificata e modulare**, dove ogni livello si occupa di una responsabilità specifica nel processo di interpretazione. La separazione dei compiti facilita la comprensione, il testing e l'estensione del sistema.
 
 ```mermaid
-graph TD
-    A[Main.sml] --> B[Core Layer]
-    A --> C[Utils Layer]
-    A --> D[PrettyPrint Layer]
-    A --> E[Semantics Layer]
-    A --> F[TypeSystem Layer]
-    A --> G[Evaluation Layer]
-    A --> H[Tests Layer]
-    
-    B --> B1[Types.sml]
-    B --> B2[Syntax.sml]
-    B --> B3[Values.sml]
-    
-    C --> C1[Random.sml]
-    C --> C2[Fresh.sml]
-    C --> C3[ListOps.sml]
-    C --> C4[Colors.sml]
-    
-    D --> D1[PrintExpr.sml]
-    D --> D2[PrintStore.sml]
-    D --> D3[PrintType.sml]
-    
-    E --> E1[SmallStep.sml]
-    E --> E2[BigStepCBV.sml]
-    E --> E3[BigStepCBN.sml]
-    E --> E4[Store.sml]
-    E --> E5[Substitution.sml]
-    E --> E6[ValueCast.sml]
-    
-    F --> F1[Subtyping.sml]
-    F --> F2[TypeChecker.sml]
-    
-    G --> G1[Evaluator.sml]
-    G --> G2[Comparison.sml]
-    
-    H --> H1[BasicTests.sml]
-    H --> H2[ConcurrencyTests.sml]
-    H --> H3[ExampleTests.sml]
-    H --> H4[SubtypingTests.sml]
-
-    style A fill:#ff9999
-    style B fill:#99ccff
-    style E fill:#99ff99
-    style F fill:#ffcc99
-    style G fill:#cc99ff
+graph TB
+    Main[Main.sml]
+    Main --> Core[Core Layer]
+    Main --> Utils[Utils Layer]
+    Main --> Print[PrettyPrint Layer]
+    Main --> Sem[Semantics Layer]
+    Main --> Type[TypeSystem Layer]
+    Main --> Eval[Evaluation Layer]
+    Main --> Test[Tests Layer]
 ```
 
 ### Layer e responsabilità
