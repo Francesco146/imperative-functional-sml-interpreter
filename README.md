@@ -185,7 +185,7 @@ datatype expr =
   | Record of (string * expr) list              (* Record *)
   | Proj of string * expr                       (* Proiezione campo record *)
   | Cast of typ * expr                          (* Downcast esplicito *)
-  | Parallel of expr * expr                          (* Esecuzione parallela *)
+  | Parallel of expr * expr                     (* Esecuzione parallela *)
   | Choice of expr * expr                       (* Scelta non deterministica *)
   | Await of expr * expr                        (* Await-protect *)
 ```
