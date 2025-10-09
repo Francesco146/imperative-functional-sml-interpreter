@@ -1,4 +1,4 @@
-# Interprete SML con Concorrenza e Sottotipaggio
+# Interprete SML per un Linguaggio Imperativo Funzionale
 
 ## Introduzione
 
