@@ -1356,7 +1356,7 @@ apt-get install mosml
 **Verifica installazione:**
 
 ```bash
-mosml -version
+mosml
 ```
 
 ### Esecuzione completa
@@ -1397,7 +1397,7 @@ Poi all'interno del REPL:
 - use "Interactive.sml";
 
 (* Definisci un programma *)
-- val prog = Op(Syntax.Integer 5, Syntax.Plus, Syntax.Integer 3);
+- val prog = Op(Integer 5, Plus, Integer 3);
 - val store = [];
 
 (* Esegui *)
