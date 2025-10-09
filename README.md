@@ -185,7 +185,7 @@ datatype expr =
   | Record of (string * expr) list              (* Record *)
   | Proj of string * expr                       (* Proiezione campo record *)
   | Cast of typ * expr                          (* Downcast esplicito *)
-  | Par of expr * expr                          (* Esecuzione parallela *)
+  | Parallel of expr * expr                          (* Esecuzione parallela *)
   | Choice of expr * expr                       (* Scelta non deterministica *)
   | Await of expr * expr                        (* Await-protect *)
 ```
@@ -329,7 +329,7 @@ La scelta è **probabilistica** e dipende da `Random.rand()`. Questo modella sce
         else if can_reduce_right then
             reduce_right()
         else
-            (* entrambi valori: Par(v1, v2) -> Skip *)
+            (* entrambi valori: Parallel(v1, v2) -> Skip *)
             SOME(Skip, s)
     end
 ```
@@ -544,33 +544,33 @@ fun reduce (e : expr, s : store) : (expr * store) option
 **Esecuzione parallela:**
 
 ```sml
-| reduce (Par(e1, e2), s) =
+| reduce (Parallel(e1, e2), s) =
     let
         val v1 = Values.is_value e1
         val v2 = Values.is_value e2
     in
         if v1 andalso v2 then
-            (* entrambi valori: Par(v1, v2) -> Skip *)
+            (* entrambi valori: Parallel(v1, v2) -> Skip *)
             SOME(Skip, s)
         else if (not v1) andalso (not v2) then
             (* entrambi riducibili: scelta casuale *)
             if Random.rand() then
                 case reduce(e1, s) of
-                    SOME(e1', s') => SOME(Par(e1', e2), s')
+                    SOME(e1', s') => SOME(Parallel(e1', e2), s')
                   | NONE => NONE
             else
                 case reduce(e2, s) of
-                    SOME(e2', s') => SOME(Par(e1, e2'), s')
+                    SOME(e2', s') => SOME(Parallel(e1, e2'), s')
                   | NONE => NONE
         else if not v1 then
             (* solo e1 riducibile *)
             case reduce(e1, s) of
-                SOME(e1', s') => SOME(Par(e1', e2), s')
+                SOME(e1', s') => SOME(Parallel(e1', e2), s')
               | NONE => NONE
         else
             (* solo e2 riducibile *)
             case reduce(e2, s) of
-                SOME(e2', s') => SOME(Par(e1, e2'), s')
+                SOME(e2', s') => SOME(Parallel(e1, e2'), s')
               | NONE => NONE
     end
 ```
@@ -993,7 +993,7 @@ val prog =
 **Programma:**
 
 ```sml
-val prog = Par(
+val prog = Parallel(
     Assign("l1", Plus(Deref "l1", Integer 1)),
     Assign("l1", Plus(Deref "l1", Integer 1))
 )
@@ -1008,7 +1008,7 @@ val store = [("l1", 8)]
 --> < l1 := (8 + 1) || l1 := (8 + 1) , { l1 = 8 }>      (* riduci destro *)
 --> < l1 := (8 + 1) || l1 := 9 , { l1 = 8 }>            (* riduci destro *)
 --> < l1 := (8 + 1) || skip , { l1 = 9 }>               (* assegna destro *)
---> < l1 := (8 + 1) , { l1 = 9 }>                       (* Par -> e1 *)
+--> < l1 := (8 + 1) , { l1 = 9 }>                       (* Parallel -> e1 *)
 --> < l1 := 9 , { l1 = 9 }>                             (* riduci sinistro *)
 --> < skip , { l1 = 9 }>                                (* assegna sinistro *)
 -/-> (un valore)
@@ -1031,13 +1031,13 @@ val store = [("l1", 8)]
 --> < l1 := (8 + 1) || l1 := (8 + 1) , { l1 = 8 }>      (* riduci sinistro *)
 --> < l1 := 9 || l1 := (8 + 1) , { l1 = 8 }>            (* riduci sinistro *)
 --> < skip || l1 := (8 + 1) , { l1 = 9 }>               (* assegna sinistro *)
---> < l1 := (8 + 1) , { l1 = 9 }>                       (* Par -> e2 *)
+--> < l1 := (8 + 1) , { l1 = 9 }>                       (* Parallel -> e2 *)
 --> < l1 := 9 , { l1 = 9 }>                             (* riduci destro *)
 --> < skip , { l1 = 9 }>                                (* assegna destro *)
 -/-> (un valore)
 ```
 
-Stesso risultato: il **non-determinismo** di `Par` porta comunque a race condition.
+Stesso risultato: il **non-determinismo** di `Parallel` porta comunque a race condition.
 
 ![divider](https://raw.githubusercontent.com/andreasbm/readme/master/assets/lines/aqua.png)
 
@@ -1048,7 +1048,7 @@ Stesso risultato: il **non-determinismo** di `Par` porta comunque a race conditi
 ```sml
 val prog = Seq(
     Assign("mutex", Integer 1),
-    Par(
+    Parallel(
         Seq(Await(Geq(Deref "mutex", Integer 1),
                   Assign("mutex", Integer 0)),
             Seq(Assign("x", Plus(Deref "x", Integer 1)),
@@ -1064,16 +1064,16 @@ val prog = Seq(
 
 ```
 < mutex := 1; ... , { mutex = 0, x = 0 }>
---> < Par(await... || await...) , { mutex = 1, x = 0 }>
---> < Par(skip || await...) , { mutex = 0, x = 0 }>      (* ramo sinistro acquisisce *)
+--> < Parallel(await... || await...) , { mutex = 1, x = 0 }>
+--> < Parallel(skip || await...) , { mutex = 0, x = 0 }>      (* ramo sinistro acquisisce *)
     (* Await esegue ATOMICAMENTE: mutex := 0 *)
---> < Par(x := (!x + 1); ... || await...) , { mutex = 0, x = 0 }>
+--> < Parallel(x := (!x + 1); ... || await...) , { mutex = 0, x = 0 }>
     (* ramo destro bloccato: mutex = 0, condizione falsa *)
---> < Par(x := 1; mutex := 1 || await...) , { mutex = 0, x = 0 }>
---> < Par(skip; mutex := 1 || await...) , { mutex = 0, x = 1 }>
---> < Par(mutex := 1 || await...) , { mutex = 0, x = 1 }>
---> < Par(skip || await...) , { mutex = 1, x = 1 }>      (* ramo sinistro rilascia *)
---> < await... , { mutex = 1, x = 1 }>                   (* Par terminato *)
+--> < Parallel(x := 1; mutex := 1 || await...) , { mutex = 0, x = 0 }>
+--> < Parallel(skip; mutex := 1 || await...) , { mutex = 0, x = 1 }>
+--> < Parallel(mutex := 1 || await...) , { mutex = 0, x = 1 }>
+--> < Parallel(skip || await...) , { mutex = 1, x = 1 }>      (* ramo sinistro rilascia *)
+--> < await... , { mutex = 1, x = 1 }>                   (* Parallel terminato *)
 --> < skip , { mutex = 0, x = 3 }>                       (* ramo destro esegue atomicamente *)
     (* Await esegue: mutex := 0; x := (!x + 2); mutex := 1 *)
 -/-> (un valore)
@@ -1266,7 +1266,7 @@ sml-full-interpreter/
 │   │
 │   └── Tests/               # Suite di test
 │       ├── BasicTests.sml       # Test operazioni base e state
-│       ├── ConcurrencyTests.sml # Test concorrenza (Par, Choice, Await)
+│       ├── ConcurrencyTests.sml # Test concorrenza (Parallel, Choice, Await)
 │       ├── ExampleTests.sml     # Esempi completi di programmi
 │       └── SubtypingTests.sml   # Test sottotipaggio e cast
 │
@@ -1303,7 +1303,7 @@ Definisce il **cuore del linguaggio**: l'AST completo con tutti i costrutti supp
 - State: `Assign`, `Deref`
 - Funzioni: `Let`, `LetCBN`, `Fn`, `App`, `AppCBN`
 - Record: `Record`, `Proj`, `Cast`
-- Concorrenza: `Par`, `Choice`, `Await`
+- Concorrenza: `Parallel`, `Choice`, `Await`
 
 #### `src/Semantics/SmallStep.sml`
 
@@ -1377,7 +1377,7 @@ mosml -quietdec Main.sml
 - Banner introduttivo con titolo progetto
 - Esempi di programmi con trace complete
 - Test base (aritmetica, state, controllo flusso)
-- Test concorrenza (Par, Choice, Await)
+- Test concorrenza (Parallel, Choice, Await)
 - Test sottotipaggio (record, funzioni, cast)
 - Confronti tra semantiche (small-step vs big-step, CBV vs CBN)
 - Banner finale di successo
@@ -1495,7 +1495,7 @@ sequenceDiagram
 
 ### Diagramma: Esecuzione Parallela con Race Condition
 
-Questo diagramma mostra come `Par` gestisce l'interleaving non deterministico.
+Questo diagramma mostra come `Parallel` gestisce l'interleaving non deterministico.
 
 ```mermaid
 sequenceDiagram
@@ -1507,7 +1507,7 @@ sequenceDiagram
 
     Note over Eval,Output: Programma: x := (!x + 1) || x := (!x + 1)<br/>Store iniziale: { x = 8 }
 
-    Eval->>SS: reduce(Par(e1, e2), store)
+    Eval->>SS: reduce(Parallel(e1, e2), store)
     SS->>SS: Verifica is_value(e1), is_value(e2)
     Note over SS: Entrambi non valori → scegli casualmente
     
@@ -1519,12 +1519,12 @@ sequenceDiagram
     SS->>Store: lookup(store, "x")
     Store-->>SS: 8
     SS->>SS: reduce(x := (8 + 1), store)
-    SS-->>Eval: SOME(Par(x := 9, e2), store)
+    SS-->>Eval: SOME(Parallel(x := 9, e2), store)
     
     Eval->>Output: Stampa passo
-    Output-->>Eval: < Par(x := 9, x := (!x + 1)) , { x = 8 }>
+    Output-->>Eval: < Parallel(x := 9, x := (!x + 1)) , { x = 8 }>
     
-    Eval->>SS: reduce(Par(x := 9, x := (!x + 1)), store)
+    Eval->>SS: reduce(Parallel(x := 9, x := (!x + 1)), store)
     SS->>Rand: rand()
     Rand-->>SS: false (scegli destro)
     
@@ -1533,31 +1533,31 @@ sequenceDiagram
     Note over SS,Store: ATTENZIONE: store ancora non modificato!<br/>Legge il VECCHIO valore
     Store-->>SS: 8
     SS->>SS: reduce(x := (8 + 1), store)
-    SS-->>Eval: SOME(Par(x := 9, x := 9), store)
+    SS-->>Eval: SOME(Parallel(x := 9, x := 9), store)
     
     Eval->>Output: Stampa passo
-    Output-->>Eval: < Par(x := 9, x := 9) , { x = 8 }>
+    Output-->>Eval: < Parallel(x := 9, x := 9) , { x = 8 }>
     
-    Eval->>SS: reduce(Par(x := 9, x := 9), store)
+    Eval->>SS: reduce(Parallel(x := 9, x := 9), store)
     SS->>Rand: rand()
     Rand-->>SS: true (scegli sinistro)
     
     SS->>Store: update(store, "x", 9)
     Store-->>SS: store' = { x = 9 }
-    SS-->>Eval: SOME(Par(Skip, x := 9), store')
+    SS-->>Eval: SOME(Parallel(Skip, x := 9), store')
     
     Eval->>Output: Stampa passo
-    Output-->>Eval: < Par(Skip, x := 9) , { x = 9 }>
+    Output-->>Eval: < Parallel(Skip, x := 9) , { x = 9 }>
     
-    Eval->>SS: reduce(Par(Skip, x := 9), store')
+    Eval->>SS: reduce(Parallel(Skip, x := 9), store')
     SS->>SS: Solo destro riducibile
     SS->>Store: update(store', "x", 9)
     Note over Store: SOVRASCRIVE con stesso valore!<br/>Incremento perso
     Store-->>SS: store'' = { x = 9 }
-    SS-->>Eval: SOME(Par(Skip, Skip), store'')
+    SS-->>Eval: SOME(Parallel(Skip, Skip), store'')
     
-    Eval->>SS: reduce(Par(Skip, Skip), store'')
-    Note over SS: Entrambi valori → Par(v1, v2) → Skip
+    Eval->>SS: reduce(Parallel(Skip, Skip), store'')
+    Note over SS: Entrambi valori → Parallel(v1, v2) → Skip
     SS-->>Eval: SOME(Skip, store'')
     
     Eval->>Output: Risultato finale
