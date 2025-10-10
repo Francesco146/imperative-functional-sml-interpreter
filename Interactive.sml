@@ -70,6 +70,8 @@ use "src/Tests/ExampleTests.sml";
 use "src/Tests/BasicTests.sml";
 use "src/Tests/ConcurrencyTests.sml";
 use "src/Tests/SubtypingTests.sml";
+use "src/Tests/RecursionTests.sml";
+use "src/Tests/OperatorsTests.sml";
 
 val _ = TextIO.print("\n\n");
 val _ = println_colored (bold ^ bright_green) "═══════════════════════════════════════════";
