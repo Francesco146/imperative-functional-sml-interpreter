@@ -2,14 +2,26 @@
 
 structure Syntax = struct
     (* Operazioni supportate nel linguaggio *)
-    datatype oper = Plus    (* Operazione di addizione *)
-                | GTEQ    (* Confronto maggiore o uguale a *)
+    datatype oper = Plus      (* + *)
+                  | Minus     (* - *)
+                  | Times     (* * *)
+                  | Div       (* / *)
+                  | Mod       (* % *)
+                  | Eq        (* = *)
+                  | NEQ       (* != *)
+                  | LT        (* < *)
+                  | LTEQ      (* <= *)
+                  | GT        (* > *)
+                  | GTEQ      (* >= *)
+                  | And       (* && *)
+                  | Or        (* || *)
 
     (* L'albero di sintassi astratta del linguaggio *)
     datatype expr =
         Integer of int                             (* Letterale intero (es. 5) *)
         | Boolean of bool                          (* Letterale booleano (es. true) *)
         | Op of expr * oper * expr                 (* Operazione binaria (es. x + y) *)
+        | Not of expr                              (* Operatore logico unario: not e *)
         | If of expr * expr * expr                 (* Espressione condizionale (if e1 then e2 else e3) *)
         | Assign of string * expr                  (* Assegnamento (x := e) *)
         | Deref of string                          (* Dereferenziazione/accesso alla variabile (!x) *)
@@ -28,4 +40,8 @@ structure Syntax = struct
         | AppCBN of expr * expr                    (* Applicazione call-by-name: non valutiamo l'argomento, sostituiamo direttamente *)
         | Let of string * type_L1 * expr * expr    (* let x : T = e1 in e2 *)
         | LetCBN of string * type_L1 * expr * expr (* let call-by-name: non valutare e1, sostituire direttamente *)
+        | Fix of expr                              (* Operatore di punto fisso (CBN) *)
+        | FixV of expr                             (* Operatore di punto fisso per CBV (ritarda il riferimento ricorsivo) *)
+        | Rec of string * expr                     (* Zucchero sintattico: rec f.B  (CBN) - B = fn x => ... *)
+        | RecV of string * expr                    (* Zucchero sintattico: rec_v f.B (CBV) - B = fn x => ... *)
 end;
