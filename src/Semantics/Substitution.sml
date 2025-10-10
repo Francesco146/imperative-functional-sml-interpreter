@@ -5,8 +5,13 @@ structure Substitution = struct
     fun free_vars (Integer _) = []
         | free_vars (Boolean _) = []
         | free_vars Skip = []
+        | free_vars (Fix e) = free_vars e
+        | free_vars (FixV e) = free_vars e
+        | free_vars (Rec (f, e)) = list_remove f (free_vars e)
+        | free_vars (RecV (f, e)) = list_remove f (free_vars e)
         | free_vars (Var x) = [x]
         | free_vars (Op (e1, _, e2)) = list_union (free_vars e1) (free_vars e2)
+        | free_vars (Not e) = free_vars e
         | free_vars (If (e1,e2,e3)) = list_union (free_vars e1) (list_union (free_vars e2) (free_vars e3))
         | free_vars (Assign (_, e)) = free_vars e
         | free_vars (Deref _) = []
@@ -30,6 +35,7 @@ structure Substitution = struct
         | rename_free _ _ Skip = Skip
         | rename_free old new (Var x) = if x = old then Var new else Var x
         | rename_free old new (Op (e1, opr, e2)) = Op (rename_free old new e1, opr, rename_free old new e2)
+        | rename_free old new (Not e) = Not (rename_free old new e)
         | rename_free old new (If (e1,e2,e3)) = If (rename_free old new e1, rename_free old new e2, rename_free old new e3)
         | rename_free old new (Assign (l, e)) = Assign (l, rename_free old new e)
         | rename_free old new (Deref l) = Deref l
@@ -46,12 +52,17 @@ structure Substitution = struct
         | rename_free old new (AppCBN (e1, e2)) = AppCBN (rename_free old new e1, rename_free old new e2)
         | rename_free old new (Let (x, t, e1, e2)) = Let (x, t, rename_free old new e1, if x = old then e2 else rename_free old new e2)
         | rename_free old new (LetCBN (x, t, e1, e2)) = LetCBN (x, t, rename_free old new e1, if x = old then e2 else rename_free old new e2)
+        | rename_free old new (Fix e) = Fix (rename_free old new e)
+        | rename_free old new (FixV e) = FixV (rename_free old new e)
+        | rename_free old new (Rec (f, e)) = if f = old then Rec (f, e) else Rec (f, rename_free old new e)
+        | rename_free old new (RecV (f, e)) = if f = old then RecV (f, e) else RecV (f, rename_free old new e)
 
     fun subst v x (Integer n) = Integer n (* Sostituzione di variabili: sostituisce x con v nell'espressione *)
         | subst v x (Boolean b) = Boolean b
         | subst v x (Skip) = Skip
         | subst v x (Var y) = if x = y then v else Var y (* Sostituisce solo se x corrisponde a y *)
         | subst v x (Op (e1, opr, e2)) = Op (subst v x e1, opr, subst v x e2) (* Sostituisce ricorsivamente in entrambi gli operandi *)
+        | subst v x (Not e) = Not (subst v x e)
         | subst v x (If (e1, e2, e3)) = If (subst v x e1, subst v x e2, subst v x e3) (* Sostituisce ricorsivamente in condizione e rami *)
         | subst v x (Assign (l, e)) = Assign (l, subst v x e) (* Sostituisce solo nell'espressione assegnata *)
         | subst v x (Deref l) = Deref l
@@ -62,6 +73,28 @@ structure Substitution = struct
         | subst v x (Await (e1, e2)) = Await (subst v x e1, subst v x e2) (* Sostituisce ricorsivamente in condizione e blocco protetto *)
         | subst v x (App (e1, e2)) = App (subst v x e1, subst v x e2) (* Sostituisce ricorsivamente in funzione e argomento *)
         | subst v x (AppCBN (e1, e2)) = AppCBN (subst v x e1, subst v x e2) (* Sostituisce anche per CBN *)
+        | subst v x (Fix e) = Fix (subst v x e)
+        | subst v x (FixV e) = FixV (subst v x e)
+        | subst v x (Rec (y, e)) =
+            if x = y then Rec (y, e)
+            else (
+                if list_mem y (free_vars v) then
+                    let
+                        val z = fresh_name y
+                        val e_ren = rename_free y z e
+                    in Rec (z, subst v x e_ren) end
+                else Rec (y, subst v x e)
+            )
+        | subst v x (RecV (y, e)) =
+            if x = y then RecV (y, e)
+            else (
+                if list_mem y (free_vars v) then
+                    let
+                        val z = fresh_name y
+                        val e_ren = rename_free y z e
+                    in RecV (z, subst v x e_ren) end
+                else RecV (y, subst v x e)
+            )
         | subst v x (Fn (y, t, e)) =
             if x = y then Fn (y, t, e)   (* x è legato, nessuna sostituzione *)
             else (
