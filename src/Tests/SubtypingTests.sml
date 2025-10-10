@@ -8,13 +8,13 @@ let r : {flag:bool, n:int} = {flag=true, n=5} in
     (fn rec : {flag:bool, n:int} => if #flag rec then #n rec + 1 else 0) r 
 *)
 val recordProg =
-    Syntax.Let("r", RecordType [("flag", bool), ("n", int)],
-        Syntax.Record([("flag", Syntax.Boolean true), ("n", Syntax.Integer 5)]),
-        Syntax.App(
-            Syntax.Fn("rec", RecordType [("flag", bool), ("n", int)],
-                Syntax.If(Syntax.Proj("flag", Syntax.Var "rec"), Syntax.Op(Syntax.Proj("n", Syntax.Var "rec"), Syntax.Plus, Syntax.Integer 1), Syntax.Integer 0)
+    Let("r", RecordType [("flag", bool), ("n", int)],
+        Record([("flag", Boolean true), ("n", Integer 5)]),
+        App(
+            Fn("rec", RecordType [("flag", bool), ("n", int)],
+                If(Proj("flag", Var "rec"), Op(Proj("n", Var "rec"), Plus, Integer 1), Integer 0)
             ),
-            Syntax.Var "r"
+            Var "r"
         )
     );
 
@@ -25,9 +25,9 @@ val _ = printreduce(recordProg, store_recordProg);
 val _ = comparaSemantiche("Programma con record e proiezione", recordProg, store_recordProg);
 
 (* let r : {a:int,b:int} = {a=5,b=10} in #a (cast r) *)
-val castTest = Syntax.Let("r", RecordType [("a", int), ("b", int)],
-                    Syntax.Record([("a", Syntax.Integer 5), ("b", Syntax.Integer 10)]),
-                    Syntax.Proj("a", Syntax.Cast(RecordType [("a", int)], Syntax.Var "r"))
+val castTest = Let("r", RecordType [("a", int), ("b", int)],
+                    Record([("a", Integer 5), ("b", Integer 10)]),
+                    Proj("a", Cast(RecordType [("a", int)], Var "r"))
                 );
 val store_castTest = [];
 val _ = print_colored bright_magenta "\n📊 Test: "; 
@@ -37,9 +37,9 @@ val _ = comparaSemantiche("Downcast Record", castTest, store_castTest);
 
 (* Usa f con tipo {p:int} -> {a:int}    (covarianza sul risultato) *)
 (* let f : {p:int} -> {a:int,b:int} = fn x : {p:int} => {a=#p x, b=28} in ( f {p=7} ) *)
-val fDef = Syntax.Let("f", Arrow(RecordType [("p", int)], RecordType [("a", int),("b", int)]),
-                Syntax.Fn("x", RecordType [("p", int)], Syntax.Record([("a", Syntax.Proj("p", Syntax.Var "x")), ("b", Syntax.Integer 28)])),
-                Syntax.App(Syntax.Var "f", Syntax.Record([("p", Syntax.Integer 7)]))
+val fDef = Let("f", Arrow(RecordType [("p", int)], RecordType [("a", int),("b", int)]),
+                Fn("x", RecordType [("p", int)], Record([("a", Proj("p", Var "x")), ("b", Integer 28)])),
+                App(Var "f", Record([("p", Integer 7)]))
             );
 val store_fDef = [];
 val _ = print_colored bright_magenta "\n📊 Test: "; 
@@ -52,15 +52,15 @@ val _ = comparaSemantiche("Sottotipaggio su Funzione (risultato covariante)", fD
 Mostreremo invece un caso di controvarianza valido: un consumatore che si aspetta {p:int} -> {a:int} può accettare una funzione il cui parametro è un supertipo di {p:int}
 *)
 (* let g : {p:int,q:int} -> {a:int} = fn x:{p:int,q:int} => {a=#p x} in ( g {p=9,q=1} ) *)
-val gProg = Syntax.Let("g", Arrow(RecordType [("p", int),("q", int)], RecordType [("a", int)]),
-                Syntax.Fn("x", RecordType [("p", int),("q", int)], Syntax.Record([("a", Syntax.Proj("p", Syntax.Var "x"))])),
+val gProg = Let("g", Arrow(RecordType [("p", int),("q", int)], RecordType [("a", int)]),
+                Fn("x", RecordType [("p", int),("q", int)], Record([("a", Proj("p", Var "x"))])),
                      (* Tentiamo di usare g in un contesto che richiede una funzione di tipo {p:int} -> {a:int}.
                          Ricordare la regola sulle frecce: Arrow(A1,R1) <: Arrow(A2,R2) se A2 <: A1 (controvarianza
                          sugli argomenti) e R1 <: R2 (covarianza sui risultati). Qui mostriamo sia il caso diretto
                          di applicazione sia il caso in cui è necessario un cast per adattare una funzione il cui
                          parametro ha un tipo "più grande" (più ricco) al tipo richiesto "più piccolo" (più specifico).
                      *)
-                Syntax.App(Syntax.Var "g", Syntax.Record([("p", Syntax.Integer 9), ("q", Syntax.Integer 1)]))
+                App(Var "g", Record([("p", Integer 9), ("q", Integer 1)]))
             );
 val store_gProg = [];
 val _ = print_colored bright_magenta "\n📊 Test: "; 
@@ -69,9 +69,9 @@ val _ = printreduce(gProg, store_gProg);
 val _ = comparaSemantiche("Controvarianza su Funzione (applicazione)", gProg, store_gProg);
 
 (* let g : {p:int} -> {a:int} = fn x:{p:int} => {a=#p x} in ( g {p=9,q=1} ) *)
-val validContravariantUse = Syntax.Let("g", Arrow(RecordType [("p", int)], RecordType [("a", int)]),
-                Syntax.Fn("x", RecordType [("p", int)], Syntax.Record([("a", Syntax.Proj("p", Syntax.Var "x"))])),
-                Syntax.App(Syntax.Cast(Arrow(RecordType [("p", int)], RecordType [("a", int)]), Syntax.Var "g"), Syntax.Record([("p", Syntax.Integer 9), ("q", Syntax.Integer 1)]))
+val validContravariantUse = Let("g", Arrow(RecordType [("p", int)], RecordType [("a", int)]),
+                Fn("x", RecordType [("p", int)], Record([("a", Proj("p", Var "x"))])),
+                App(Cast(Arrow(RecordType [("p", int)], RecordType [("a", int)]), Var "g"), Record([("p", Integer 9), ("q", Integer 1)]))
             );
 val store_validContravariantUse = [];
 val _ = print_colored bright_magenta "\n📊 Test: "; 
@@ -86,13 +86,13 @@ let hof : ( {p:int} -> {a:int} ) -> int = fn h => (h {p=3}).a + 1 in
     end
 end
 *)
-val hofProg = Syntax.Let("hof", Arrow(Arrow(RecordType [("p", int)], RecordType [("a", int)]), int),
-                Syntax.Fn("h", Arrow(RecordType [("p", int)], RecordType [("a", int)]),
-                    Syntax.Op(Syntax.Proj("a", Syntax.App(Syntax.Var "h", Syntax.Record([("p", Syntax.Integer 3)]))), Syntax.Plus, Syntax.Integer 1)
+val hofProg = Let("hof", Arrow(Arrow(RecordType [("p", int)], RecordType [("a", int)]), int),
+                Fn("h", Arrow(RecordType [("p", int)], RecordType [("a", int)]),
+                    Op(Proj("a", App(Var "h", Record([("p", Integer 3)]))), Plus, Integer 1)
                 ),
-                Syntax.Let("bigfun", Arrow(RecordType [("p", int),("q", int)], RecordType [("a", int),("b", int)]),
-                    Syntax.Fn("x", RecordType [("p", int),("q", int)], Syntax.Record([("a", Syntax.Proj("p", Syntax.Var "x")), ("b", Syntax.Integer 0)])),
-                    Syntax.App(Syntax.Var "hof", Syntax.Cast(Arrow(RecordType [("p", int)], RecordType [("a", int)]), Syntax.Var "bigfun"))
+                Let("bigfun", Arrow(RecordType [("p", int),("q", int)], RecordType [("a", int),("b", int)]),
+                    Fn("x", RecordType [("p", int),("q", int)], Record([("a", Proj("p", Var "x")), ("b", Integer 0)])),
+                    App(Var "hof", Cast(Arrow(RecordType [("p", int)], RecordType [("a", int)]), Var "bigfun"))
                 )
             );
 val store_hofProg = [];
@@ -104,8 +104,8 @@ val _ = comparaSemantiche("Sottotipaggio di Funzioni di Ordine Superiore (dovreb
 (* Test di cast negativo a runtime: prova a convertire {a:int} in {a:int,b:int} 
 (dovrebbe fallire in fase di esecuzione) *)
 (* let r : {a:int} = {a=1} in #b (cast r) *)
-val badCast = Syntax.Let("r", RecordType [("a", int)], Syntax.Record([("a", Syntax.Integer 1)]),
-                  Syntax.Proj("b", Syntax.Cast(RecordType [("a", int),("b", int)], Syntax.Var "r"))
+val badCast = Let("r", RecordType [("a", int)], Record([("a", Integer 1)]),
+                  Proj("b", Cast(RecordType [("a", int),("b", int)], Var "r"))
                 );
 val store_badCast = [];
 val _ = print_colored bright_magenta "\n📊 Test: "; 
@@ -119,9 +119,9 @@ val _ = comparaSemantiche("Cattivo Downcast (dovrebbe fallire)", badCast, store_
     sostituzione mantiene il record intero (poi proiezioni funzionano),
     mentre in CBV possiamo fare un cast prima di passarlo se necessario.
 *)
-val testLetCBN = Syntax.LetCBN("g", Arrow(RecordType [("p", int)], RecordType [("a", int)]),
-              Syntax.Fn("x", RecordType [("p", int)], Syntax.Record([("a", Syntax.Proj("p", Syntax.Var "x"))])),
-              Syntax.AppCBN(Syntax.Var "g", Syntax.Record([("p", Syntax.Integer 9), ("q", Syntax.Integer 1)]))
+val testLetCBN = LetCBN("g", Arrow(RecordType [("p", int)], RecordType [("a", int)]),
+              Fn("x", RecordType [("p", int)], Record([("a", Proj("p", Var "x"))])),
+              AppCBN(Var "g", Record([("p", Integer 9), ("q", Integer 1)]))
             );
 val store_testLetCBN = [];
 val _ = print_colored bright_magenta "\n📊 Test: "; 
@@ -130,8 +130,8 @@ val _ = printreduce(testLetCBN, store_testLetCBN);
 val _ = comparaSemanticheCBN("Controvarianza CBN esempio", testLetCBN, store_testLetCBN);
 
 (* 2) Confronto esplicito tra CBV e CBN su un esempio semplice di sostituzione non valutata *)
-val cbv_vs_cbn_let = Syntax.Let("y", RecordType [("a", int)], Syntax.Record([("a", Syntax.Integer 1), ("b", Syntax.Integer 2)]), Syntax.Proj("a", Syntax.Var "y"));
-val cbn_vs_cbv_letcbn = Syntax.LetCBN("y", RecordType [("a", int)], Syntax.Record([("a", Syntax.Integer 1), ("b", Syntax.Integer 2)]), Syntax.Proj("a", Syntax.Var "y"));
+val cbv_vs_cbn_let = Let("y", RecordType [("a", int)], Record([("a", Integer 1), ("b", Integer 2)]), Proj("a", Var "y"));
+val cbn_vs_cbv_letcbn = LetCBN("y", RecordType [("a", int)], Record([("a", Integer 1), ("b", Integer 2)]), Proj("a", Var "y"));
 val _ = print_colored bright_magenta "\n📊 Test: "; 
 val _ = TextIO.print("Confronto CBV vs CBN su let/letcbn\n");
 val _ = printreduce(cbv_vs_cbn_let, []);

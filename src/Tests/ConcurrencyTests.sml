@@ -4,11 +4,11 @@ val _ = println_colored (bold ^ bright_cyan) "\n===== ⚡ TEST CONCORRENZA =====
 
 (* 6. Scelta non deterministica *)
 (* x := 0; (x := 1) ⊕ (x := 2) *)
-val test6 = Syntax.Seq(
-                Syntax.Assign("x", Syntax.Integer 0),
-                Syntax.Choice(
-                    Syntax.Assign("x", Syntax.Integer 1), 
-                    Syntax.Assign("x", Syntax.Integer 2)
+val test6 = Seq(
+                Assign("x", Integer 0),
+                Choice(
+                    Assign("x", Integer 1), 
+                    Assign("x", Integer 2)
                 )
             );
 val store6 = [("x", 0)];
@@ -18,9 +18,9 @@ val _ = comparaSemantiche("Scelta non deterministica", test6, store6);
 
 (* 7. Esecuzione Parallela (Race Condition) *)
 (* x := 0; (x := !x + 1) || (x := !x + 2) *)
-val test7 = Syntax.Parallel(
-                Syntax.Assign("x", Syntax.Op(Syntax.Deref("x"), Syntax.Plus, Syntax.Integer 1)),
-                Syntax.Assign("x", Syntax.Op(Syntax.Deref("x"), Syntax.Plus, Syntax.Integer 2))
+val test7 = Parallel(
+                Assign("x", Op(Deref("x"), Plus, Integer 1)),
+                Assign("x", Op(Deref("x"), Plus, Integer 2))
             );
 val store7 = [("x", 0)];
 val _ = print_colored bright_yellow "\n🔀 Test: "; 
@@ -30,17 +30,17 @@ val _ = comparaSemantiche("Esecuzione Parallela (Race Condition)", test7, store7
 
 (* 8. Await con condizione *)
 (* flag := 0; (flag := 1) || await !flag >= 1 protect x := 42; flag := 0 end; !x *)
-val test8 = Syntax.Seq(
-                Syntax.Parallel(
-                    Syntax.Assign("flag", Syntax.Integer 1),
-                    Syntax.Await(Syntax.Op(Syntax.Deref("flag"), Syntax.GTEQ, Syntax.Integer 1),
-                        Syntax.Seq(
-                            Syntax.Assign("x", Syntax.Integer 42),
-                            Syntax.Assign("flag", Syntax.Integer 0)
+val test8 = Seq(
+                Parallel(
+                    Assign("flag", Integer 1),
+                    Await(Op(Deref("flag"), GTEQ, Integer 1),
+                        Seq(
+                            Assign("x", Integer 42),
+                            Assign("flag", Integer 0)
                         )
                     )
                 ),
-                Syntax.Deref("x")
+                Deref("x")
             );
 val store8 = [("flag", 0), ("x", 0)];
 val _ = print_colored bright_yellow "\n🔀 Test: "; 
@@ -56,35 +56,35 @@ val _ = comparaSemantiche("Await con condizione", test8, store8);
 *)
 val test9 = 
     let
-        val initVars = Syntax.Seq(Syntax.Assign("mutex", Syntax.Integer 1), Syntax.Assign("count", Syntax.Integer 0))
+        val initVars = Seq(Assign("mutex", Integer 1), Assign("count", Integer 0))
         val process1 = 
-            Syntax.Seq(
-                Syntax.Await(Syntax.Op(Syntax.Deref("mutex"), Syntax.GTEQ, Syntax.Integer 1), 
-                    Syntax.Seq(
-                        Syntax.Assign("mutex", Syntax.Integer 0),
-                        Syntax.Seq(
-                            Syntax.Assign("count", Syntax.Op(Syntax.Deref("count"), Syntax.Plus, Syntax.Integer 1)),
-                            Syntax.Assign("mutex", Syntax.Integer 1)
+            Seq(
+                Await(Op(Deref("mutex"), GTEQ, Integer 1), 
+                    Seq(
+                        Assign("mutex", Integer 0),
+                        Seq(
+                            Assign("count", Op(Deref("count"), Plus, Integer 1)),
+                            Assign("mutex", Integer 1)
                         )
                     )
                 ),
-                Syntax.Skip
+                Skip
             )
         val process2 = 
-            Syntax.Seq(
-                Syntax.Await(Syntax.Op(Syntax.Deref("mutex"), Syntax.GTEQ, Syntax.Integer 1), 
-                    Syntax.Seq(
-                        Syntax.Assign("mutex", Syntax.Integer 0),
-                        Syntax.Seq(
-                            Syntax.Assign("count", Syntax.Op(Syntax.Deref("count"), Syntax.Plus, Syntax.Integer 2)),
-                            Syntax.Assign("mutex", Syntax.Integer 1)
+            Seq(
+                Await(Op(Deref("mutex"), GTEQ, Integer 1), 
+                    Seq(
+                        Assign("mutex", Integer 0),
+                        Seq(
+                            Assign("count", Op(Deref("count"), Plus, Integer 2)),
+                            Assign("mutex", Integer 1)
                         )
                     )
                 ),
-                Syntax.Skip
+                Skip
             )
     in
-        Syntax.Seq(initVars, Syntax.Parallel(process1, process2))
+        Seq(initVars, Parallel(process1, process2))
     end;
 val store9 = [("mutex", 0), ("count", 0)];
 val _ = print_colored bright_yellow "\n🔀 Test: "; 
@@ -96,9 +96,9 @@ val _ = comparaSemantiche("Aggiornamenti simultanei protetti da Mutex", test9, s
 (* Test alpha-conversion per subst *)
 (* Dimostriamo che la sostituzione evita la cattura: sostituiamo (Var "y") in (fn x => fn y => x)
     se non ci fosse alpha-conversion otterremmo una cattura; con alpha-conversion il binder interno viene rinominato. *)
-val alpha_test = Syntax.App(Syntax.Fn("f", Arrow(int,int), Syntax.Fn("x", int, Syntax.Fn("y", int, Syntax.Var "x"))), Syntax.Var "z");
+val alpha_test = App(Fn("f", Arrow(int,int), Fn("x", int, Fn("y", int, Var "x"))), Var "z");
 (* Ma costruire un vero test che mostri capture richiede una sostituzione manuale: proviamo (fn x => fn y => x) [y := Var "y2"] *)
-val capture_prog = Syntax.AppCBN(Syntax.Fn("x", int, Syntax.Fn("y", int, Syntax.Var "x")), Syntax.Var "y");
+val capture_prog = AppCBN(Fn("x", int, Fn("y", int, Var "x")), Var "y");
 (* Dopo la beta-reduction naive avremmo Fn("y", int, Var "y") che sarebbe catturato; con alpha-conversion il binder interno verrà rinominato. *)
 val _ = print_colored bright_yellow "\n🔀 Test: "; 
 val _ = TextIO.print("Alpha-conversion (evitare cattura)\n");
@@ -116,10 +116,10 @@ val _ = printreduce(capture_prog, []);
 a := 0; 
 (fn x:int => x + x) ( (a := a + 1); !a ) 
 *)
-val cbv_arg_prog = Syntax.Seq(
-    Syntax.Assign("a", Syntax.Integer 0),
-    Syntax.App(Syntax.Fn("x", int, Syntax.Op(Syntax.Var("x"), Syntax.Plus, Syntax.Var("x"))),
-        Syntax.Seq(Syntax.Assign("a", Syntax.Op(Syntax.Deref("a"), Syntax.Plus, Syntax.Integer 1)), Syntax.Deref("a"))
+val cbv_arg_prog = Seq(
+    Assign("a", Integer 0),
+    App(Fn("x", int, Op(Var("x"), Plus, Var("x"))),
+        Seq(Assign("a", Op(Deref("a"), Plus, Integer 1)), Deref("a"))
     )
 );
 
@@ -127,11 +127,11 @@ val cbv_arg_prog = Syntax.Seq(
 a := 0;
 ( CBN: fn x:int => x + x ) ( (a := a + 1); !a )
 *)
-val cbn_arg_prog = Syntax.Seq(
-    Syntax.Assign("a", Syntax.Integer 0),
-    Syntax.AppCBN(Syntax.Fn("x", int, Syntax.Op(Syntax.Var("x"), Syntax.Plus, Syntax.Var("x"))),
-        Syntax.Seq(
-            Syntax.Assign("a", Syntax.Op(Syntax.Deref("a"), Syntax.Plus, Syntax.Integer 1)), Syntax.Deref("a")
+val cbn_arg_prog = Seq(
+    Assign("a", Integer 0),
+    AppCBN(Fn("x", int, Op(Var("x"), Plus, Var("x"))),
+        Seq(
+            Assign("a", Op(Deref("a"), Plus, Integer 1)), Deref("a")
         )
     )
 );
