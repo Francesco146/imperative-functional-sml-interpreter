@@ -7,10 +7,10 @@ structure ValueCast = struct
     *)
     fun value_cast_to_type (t, v) = (
         case (t, v) of
-            (RecordType targetFields, Syntax.Record srcFields) => (
+            (RecordType targetFields, Record srcFields) => (
                 let fun find_field [] lab = NONE
                         | find_field ((l,v)::rest) lab = if l = lab then SOME v else find_field rest lab
-                    fun build [] acc = Syntax.Record (rev acc)
+                    fun build [] acc = Record (rev acc)
                         | build ((lab, treq)::rest) acc = (
                             case find_field srcFields lab of
                                 SOME fv => (
@@ -28,7 +28,7 @@ structure ValueCast = struct
                                 )
                                 | NONE => (
                                     let 
-                                        val srcTypeStr = (case arg_type_of_value (Syntax.Record srcFields) of SOME st => type_name st | NONE => "sconosciuto")
+                                        val srcTypeStr = (case arg_type_of_value (Record srcFields) of SOME st => type_name st | NONE => "sconosciuto")
                                     in 
                                         raise Fail (
                                             "Runtime: downcast fallito: il valore runtime non contiene il campo '" ^ lab ^ "' richiesto dal tipo target " ^ (type_name t) ^ " (valore sorgente: " ^ srcTypeStr ^ ")"
@@ -38,7 +38,7 @@ structure ValueCast = struct
                         )
                 in build targetFields [] end
             )
-            | (Arrow (argT, resT), Syntax.Fn (_, srcParamT, _)) => (
+            | (Arrow (argT, resT), Fn (_, srcParamT, _)) => (
                 if subtype argT srcParamT then v
                 else 
                     raise Fail (
@@ -59,14 +59,14 @@ structure ValueCast = struct
     (* Controllo runtime se un valore runtime 'v' è di tipo 't' (utilizzato per i downcast dinamici) *)
     fun value_has_type v t = (
         case (v, t) of
-            (Syntax.Fn (_, paramT, _), Arrow (argT, _)) =>
+            (Fn (_, paramT, _), Arrow (argT, _)) =>
             (* Controllo per valori funzione a runtime: per la controvarianza degli argomenti,
                 una funzione il cui parametro ha tipo "paramT" può essere usata dove si richiede
                 Arrow(argT, _) se vale argT <: paramT. In altre parole, per poter usare una funzione
                 con parametro "paramT" in un contesto che richiede "argT", serve che argT sia
                 sottotipo di paramT (gli argomenti sono invertiti nella relazione). *)
                 subtype argT paramT
-            | (Syntax.Record fieldsV, RecordType fieldsT) => (
+            | (Record fieldsV, RecordType fieldsT) => (
                 let fun find [] lab = NONE
                         | find ((l,t)::rest) lab = if l = lab then SOME t else find rest lab
                     fun check [] = true
@@ -93,16 +93,12 @@ structure ValueCast = struct
     *)
     fun check_and_apply_fn_value (f, v, s) =
         (case f of
-            Syntax.Fn (x, t, body) => (
-                case arg_type_of_value v of
-                    SOME tArg => (
-                        if subtype tArg t then (
-                            (* Casta e adatta il valore di runtime al tipo di parametro in modo che la sostituzione rispetti la forma prevista del record. *)
-                            let val v' = value_cast_to_type (t, v) in SOME (subst v' x body, s) end
-                        ) else
-                            raise Fail ("Errore di tipo in applicazione: atteso argomento di tipo " ^ (type_name t) ^ ", ma ottenuto " ^ (type_name tArg))
-                    )
-                    | NONE => raise Fail ("Errore di tipo in applicazione: argomento non riconosciuto")
+            Fn (x, t, body) => (
+                (* Delega a value_cast_to_type che esegue i controlli di runtime necessari
+                   inclusa la controvarianza/covarianza Arrow per i valori funzione. Se il cast
+                   fallisce solleverà Fail; altrimenti sostituiamo. *)
+                let val v' = value_cast_to_type (t, v)
+                in SOME (subst v' x body, s) end
             )
             | _ => raise Fail "Applicazione non su funzione"
         )
