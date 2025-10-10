@@ -1317,7 +1317,7 @@ Questo esempio dimostra come la scelta della strategia di valutazione **cambia i
 sml-full-interpreter/
 │
 ├── Main.sml                 # Entry point: carica l'interprete e termina
-├── Interactive.sml          # Modalità interattiva REPL (opzionale)
+├── Interactive.sml          # Interprete principale in modalità interattiva REPL
 │
 ├── src/
 │   ├── Core/                # Definizioni fondamentali
@@ -1367,6 +1367,15 @@ sml-full-interpreter/
 ### File principali e loro ruolo
 
 #### `Main.sml`
+
+Punto di ingresso che:
+
+- Carica `Interactive.sml`
+- Termina l'esecuzione
+
+Usato per eseguire l'interprete come un programma compilato.
+
+#### `Interactive.sml`
 
 Orchestratore principale che:
 
