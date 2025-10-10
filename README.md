@@ -15,6 +15,7 @@ L'interprete implementa:
 - **Downcast espliciti** con controlli a runtime
 - **Gestione dello stato mutabile** tramite store e riferimenti
 - **Alpha-conversion** per evitare cattura di variabili nelle sostituzioni
+- **Ricorsione con punti fissi** (fixpoint) sia in CBV che in CBN
 
 ![divider](https://raw.githubusercontent.com/andreasbm/readme/master/assets/lines/aqua.png)
 
