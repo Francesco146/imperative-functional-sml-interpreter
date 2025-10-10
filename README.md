@@ -1356,8 +1356,11 @@ sml-full-interpreter/
 │       ├── BasicTests.sml       # Test operazioni base e state
 │       ├── ConcurrencyTests.sml # Test concorrenza (Parallel, Choice, Await)
 │       ├── ExampleTests.sml     # Esempi completi di programmi
+│       ├── OperatorsTests.sml   # Test operatori aritmetici e logici
+│       ├── RecursionTests.sml   # Test ricorsione e punti fissi
 │       └── SubtypingTests.sml   # Test sottotipaggio e cast
 │
+├── README.pdf               # Versione PDF di questa documentazione                 
 └── README.md                # Questa documentazione
 ```
 
