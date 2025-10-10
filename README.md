@@ -160,37 +160,45 @@ sequenceDiagram
 
 #### Abstract Syntax Tree (AST)
 
-L'AST è definito come un datatype ricorsivo in `Syntax.sml`:
+L'AST è definito come un datatype ricorsivo in `src/Core/Syntax.sml`. Il linguaggio usa un tipo per gli operatori binari (`oper`) e un costruttore `Op` per le operazioni infisse. Ecco la forma attuale principale:
 
 ```sml
+(* Operatori binari supportati *)
+datatype oper = Plus | Minus | Times | Div | Mod | Eq | NEQ | LT | LTEQ | GT | GTEQ | And | Or
+
+(* Espressioni principali del linguaggio *)
 datatype expr =
-    Integer of int                              (* Costanti intere *)
-  | Boolean of bool                             (* Costanti booleane *)
-  | Var of string                               (* Variabili *)
-  | Plus of expr * expr                         (* Somma *)
-  | Minus of expr * expr                        (* Sottrazione *)
-  | Times of expr * expr                        (* Moltiplicazione *)
-  | Geq of expr * expr                          (* Maggiore o uguale *)
-  | If of expr * expr * expr                    (* Condizionale *)
-  | Seq of expr * expr                          (* Sequenza *)
-  | Skip                                        (* Comando vuoto *)
-  | Assign of string * expr                     (* Assegnamento *)
-  | Deref of string                             (* Dereferenziazione *)
-  | While of expr * expr                        (* Ciclo while *)
-  | Let of string * typ * expr * expr           (* Let CBV *)
-  | LetCBN of string * typ * expr * expr        (* Let CBN *)
-  | Fn of string * typ * expr                   (* Funzione anonima *)
-  | App of expr * expr                          (* Applicazione funzione *)
-  | AppCBN of expr * expr                       (* Applicazione CBN *)
-  | Record of (string * expr) list              (* Record *)
-  | Proj of string * expr                       (* Proiezione campo record *)
-  | Cast of typ * expr                          (* Downcast esplicito *)
-  | Parallel of expr * expr                     (* Esecuzione parallela *)
-  | Choice of expr * expr                       (* Scelta non deterministica *)
-  | Await of expr * expr                        (* Await-protect *)
+      Integer of int                           (* Letterale intero (es. 5) *)
+    | Boolean of bool                          (* Letterale booleano (es. true) *)
+    | Op of expr * oper * expr                 (* Operazione binaria: e.g. 5 + 3, a < b, e1 && e2 *)
+    | Not of expr                              (* Negazione logica: not e *)
+    | If of expr * expr * expr                 (* Condizionale: if e1 then e2 else e3 *)
+    | Assign of string * expr                  (* Assegnamento: x := e *)
+    | Deref of string                          (* Dereferenziazione / accesso: !x *)
+    | Skip                                     (* Istruzione nulla *)
+    | Seq of expr * expr                       (* Sequenza: e1; e2 *)
+    | While of expr * expr                     (* Ciclo: while e1 do e2 *)
+    | Choice of expr * expr                    (* Scelta non-deterministica: e1 ⊕ e2 *)
+    | Parallel of expr * expr                  (* Esecuzione parallela: e1 || e2 *)
+    | Await of expr * expr                     (* Await-protect: await e1 protect e2 end *)
+    | Record of (string * expr) list           (* Record: lista ordinata di (etichetta, espressione) *)
+    | Proj of string * expr                    (* Proiezione: #label e *)
+    | Cast of type_L1 * expr                   (* Downcast esplicito: (T) e *)
+    | Var of string                            (* Variabile: x *)
+    | Fn of string * type_L1 * expr            (* fn x : T => e *)
+    | App of expr * expr                       (* Applicazione CBV: e_fn e_arg *)
+    | AppCBN of expr * expr                    (* Applicazione CBN: e_fn e_arg (arg non valutato) *)
+    | Let of string * type_L1 * expr * expr    (* let x : T = e1 in e2 (CBV) *)
+    | LetCBN of string * type_L1 * expr * expr (* letCBN x : T = e1 in e2 (CBN) *)
+    | Fix of expr                              (* fix e (stile CBN) *)
+    | FixV of expr                             (* fix_v e (fixpoint CBV-safe) *)
+    | Rec of string * expr                     (* rec f.B (sugar CBN) *)
+    | RecV of string * expr                    (* rec_v f.B (sugar CBV) *)
 ```
 
 Ogni costruttore rappresenta una forma sintattica del linguaggio. L'AST è **immutabile** e viene trasformato passo dopo passo durante la riduzione.
+
+Nota: `Op` usa il tipo `oper` per tutte le operazioni infisse (aritmetiche, relazionali e logiche). `Not` è il corrispondente unario per la negazione booleana.
 
 #### Sistema di tipi
 
@@ -437,6 +445,85 @@ let x = (l := !l + 1; !l) in x + x
 letCBN x = (l := !l + 1; !l) in x + x
 (* Risultato: 3 se l iniziale è 0 *)
 ```
+
+### Fixpoint e Ricorsione
+
+Questa sezione descrive i costrutti di punto fisso (fixpoint) e come vengono modellati sia in semantica call-by-name (CBN) sia in call-by-value (CBV). I fixpoint consentono di definire funzioni ricorsive senza introdurre nomi globali e sono fondamentali nella teoria della ricorsione.
+
+#### Concetto di base
+
+Un punto fisso di una funzione `f` è un valore `p` tale che `f(p) = p`. Nei calcoli lambda questo si usa per esprimere ricorsione: un combinatore `fix` ha la proprietà che per ogni termine `M` si ha `fix M → M (fix M)` (CBN).
+
+#### Costruttori e regole operative
+
+- Call-by-name (CBN):
+
+    Definiamo
+
+    ```sml
+    A  ≜ fn x : _ => fn y : _ => y (x x y)
+    fix ≜ A A
+    ```
+
+    Regola operativa (Fix-cbn):
+
+    ```text
+    fix e → e (fix e)
+    ```
+
+- Call-by-value (CBV) — versione che evita l'espansione infinita:
+
+    Definiamo
+
+    ```sml
+    A_v ≜ fn x : _ => fn y : _ => y (fn z => (x x y) z)
+    fix_v ≜ A_v A_v
+    ```
+
+    Regola operativa (Fix-cbv):
+
+    ```text
+    fix_v e → e (fn z => (fix_v e) z)
+    ```
+
+    Questa variante ritarda la ricorsione dentro un'astrazione `fn z => ...` (un valore), evitando l'espansione indefinita sotto CBV.
+
+#### Esempio: fattoriale (CBN)
+
+```sml
+Fact ≜ fn f : int -> int => fn z : int =>
+                     if Op(z, Eq, Integer 0) then Integer 1
+                     else Op(Op(z, Times, App(Var "f", Op(z, Minus, Integer 1))), /* omitted */)
+
+fact ≜ Fix Fact
+```
+
+Riduzione informale:
+
+```
+fact 3 → (fn z => if z = 0 then 1 else z × fact(z − 1)) 3 → 3 × fact 2 → ... → 6
+```
+
+### Regola di typing (informale)
+
+Una regola di typing utile per `fix` è:
+
+```
+(T-Fix)
+Γ ⊢ e : (T1 → T2) → (T1 → T2)
+—————————————————————————————
+Γ ⊢ fix e : T1 → T2
+```
+
+Questa regola richiede che `e` trasformi funzioni `T1 → T2` in funzioni `T1 → T2`.
+
+#### Nota sul comportamento e sull'implementazione
+
+- In CBN `fix` espande pigramente e permette definizioni ricorsive standard.
+- In CBV bisogna introdurre la versione `fix_v` che incapsula la ricorsione sotto una lambda per essere un valore; altrimenti il combinatore diverge per espansione immediata.
+- Nel repository i costrutti `Fix` e `FixV` (e i suffix sugar `Rec`/`RecV`) sono forniti per distinguere comportamenti CBN/CBV e sono implementati nei moduli semantici (`BigStepCBN.sml`, `BigStepCBV.sml`, `SmallStep.sml`) seguendo le regole illustrate.
+
+Per esempi completi e le implementazioni vedere `src/Semantics/BigStepCBN.sml`, `src/Semantics/BigStepCBV.sml` e `src/Core/Syntax.sml`.
 
 ![divider](https://raw.githubusercontent.com/andreasbm/readme/master/assets/lines/aqua.png)
 
