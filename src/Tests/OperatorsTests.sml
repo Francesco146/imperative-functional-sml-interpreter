@@ -53,3 +53,12 @@ val _ = print_colored bright_yellow "\n⚡ Test: ";
 val _ = TextIO.print("EQ su record con campi in ordine diverso\n");
 val _ = printreduce(test_eq_record_diff_order, []);
 val _ = comparaSemantiche("EQ su record con campi in ordine diverso", test_eq_record_diff_order, []);
+
+(* TODO: In realtà vogliamo implementare l'assegnamento anche per i booleani e i record, ma per ora lasciamo solo gli interi per semplicità *)
+(* Assegnamento non intero: deve sollevare Fail a runtime nel valutatore *)
+(* x := true and false *)
+val test_assign_non_int = Assign("x", Op(Boolean true, And, Boolean false));
+val _ = print_colored bright_yellow "\n⚡ Test: ";
+val _ = TextIO.print("Assegnamento non intero\n");
+val _ = (printreduce(test_assign_non_int, []) handle Fail s => println_colored bright_red ("Caught expected runtime error: " ^ s));
+val _ = (comparaSemantiche("Assegnamento non intero", test_assign_non_int, [])) handle Fail s => println_colored bright_red ("Caught expected runtime error in comparaSemantiche: " ^ s);
