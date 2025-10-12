@@ -22,11 +22,11 @@ structure Subtyping = struct
                     in check fields2 end
                 fun rec_sub f1 f2 = record_depth_width_covariant f1 f2
                 (* uguaglianza strutturale per i tipi, tranne che utilizziamo il sottotipo in modo ricorsivo *)
-                fun aux (int, int) = true
-                    | aux (bool, bool) = true
-                    | aux (unit, unit) = true
-                    | aux (Arrow(t1a, t1r), Arrow(t2a, t2r)) = (subtype t2a t1a) andalso (subtype t1r t2r)
-                    | aux (RecordType f1, RecordType f2) = rec_sub f1 f2
+                fun aux (Types.int, Types.int) = true
+                    | aux (Types.bool, Types.bool) = true
+                    | aux (Types.unit, Types.unit) = true
+                    | aux (Types.Arrow(t1a, t1r), Types.Arrow(t2a, t2r)) = (subtype t2a t1a) andalso (subtype t1r t2r)
+                    | aux (Types.RecordType f1, Types.RecordType f2) = rec_sub f1 f2
                     | aux (_, _) = false
             in
                 if t1 = t2 then true

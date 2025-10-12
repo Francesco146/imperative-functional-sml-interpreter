@@ -6,6 +6,6 @@ structure Fresh = struct
 
     fun fresh_name base = (
             fresh_counter := !fresh_counter + 1;
-            base ^ "_" ^ makestring(!fresh_counter)
+            base ^ "_" ^ Int.toString(!fresh_counter)
     );
 end;

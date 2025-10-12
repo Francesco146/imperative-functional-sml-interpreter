@@ -20,5 +20,5 @@ structure PrintStore = struct
         end;
 
     (* Stampa configurazione (espressione e store) *)
-    fun printconf(e,s) = "< " ^ (printexp e) ^ " , " ^ (printstore s) ^ ">";
+    fun printconf(e,s) = "< " ^ (PrintExpr.printexp e) ^ " , " ^ (printstore s) ^ ">";
 end;
