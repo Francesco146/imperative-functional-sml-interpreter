@@ -44,3 +44,12 @@ val _ = print_colored bright_yellow "\n⚡ Test: ";
 val _ = TextIO.print("NEQ su record differenti\n");
 val _ = printreduce(test_neq_record, []);
 val _ = comparaSemantiche("NEQ su record differenti", test_neq_record, []);
+
+(* EQ su record con campi in ordine diverso *)
+(* {a = 1, b = true} = {b = true, a = 1} *)
+val r4 = Record([("b", Boolean true), ("a", Integer 1)]);
+val test_eq_record_diff_order = Op(r1, Eq, r4);
+val _ = print_colored bright_yellow "\n⚡ Test: ";
+val _ = TextIO.print("EQ su record con campi in ordine diverso\n");
+val _ = printreduce(test_eq_record_diff_order, []);
+val _ = comparaSemantiche("EQ su record con campi in ordine diverso", test_eq_record_diff_order, []);
