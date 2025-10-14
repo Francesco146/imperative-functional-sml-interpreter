@@ -56,5 +56,15 @@ val _ = print_colored bright_yellow "\n⋆ Test: ";
 val _ = TextIO.print("Divergenza con CBV (big-step CBV dovrebbe lanciare errore)\n"); 
 val _ = Evaluator.printreduce(test_diverge_cbv, []);
 val _ = Comparison.comparaSemantiche("Divergenza CBV", test_diverge_cbv, []);
+*)
+
+(* 
+(* TODO: sistemare questo test che ora fallisce perchè big-step CBN non ha controlli di divergenza *)
+(* (fn x => x + 1) (while true do skip) *)
+val test_diverge_cbn2 = AppCBN(Fn("x", Types.int, Op(Var "x", Plus, Integer 1)), While(Boolean true, Skip))
+val _ = print_colored bright_yellow "\n⋆ Test: ";
+val _ = TextIO.print("Divergenza con CBN 2 (big-step CBN dovrebbe divergere)\n");
+val _ = Evaluator.printreduce(test_diverge_cbn2, []);
+val _ = Comparison.comparaSemanticheCBN("Divergenza CBN 2", test_diverge_cbn2, []);
 val _ = println_colored (bright_green) "\n===== FINE TEST RECURSIONE =====\n";
 *)
