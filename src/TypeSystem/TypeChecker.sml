@@ -113,16 +113,16 @@ structure TypeChecker = struct
             Store.lookup (varGamma, x) (* Cerca il tipo della variabile nell'ambiente delle variabili *)
         | infertype' varGamma locGamma (Syntax.Fn (x, t, e)) = (
             case infertype' ((x, t)::varGamma) locGamma e of
-                SOME t' => SOME (Types.Arrow (t, t'))  (* The function has type T -> T' *)
+                SOME t' => SOME (Types.Arrow (t, t'))  (* La funzione ha tipo T -> T' *)
                 | NONE => NONE
         )
         | infertype' varGamma locGamma (Syntax.App (e1, e2)) = (
             case (infertype' varGamma locGamma e1, infertype' varGamma locGamma e2) of
                 (SOME (Types.Arrow (tArg, tRes)), SOME t2) => if Subtyping.subtype t2 tArg then SOME tRes else
-                    (raise Fail ("Errore di tipo nella aplicazione: atteso argomento di tipo " ^ (PrintType.type_to_string tArg) ^
+                    (raise Fail ("Errore di tipo nell'applicazione: atteso argomento di tipo " ^ (PrintType.type_to_string tArg) ^
                                 ", ma ottenuto " ^ (PrintType.type_to_string t2)))
                 | (SOME t1, SOME t2) =>
-                    (raise Fail ("Errore di tipo nella aplicazione: attesa una funzione ma ottenuto " ^ (PrintType.type_to_string t1)))
+                    (raise Fail ("Errore di tipo nell'applicazione: attesa una funzione ma ottenuto " ^ (PrintType.type_to_string t1)))
                 | _ => NONE
         )
         | infertype' varGamma locGamma (Syntax.AppCBN (e1, e2)) = (
@@ -156,7 +156,7 @@ structure TypeChecker = struct
                 SOME t1 => if t = t1 then infertype' ((x, t)::varGamma) locGamma e2 else NONE
                 | NONE => NONE
         )
-        (* Fixpoint typing: (T-Fix)
+        (* Tipizzazione Fixpoint: (T-Fix)
            Se e : (T1 -> T2) -> (T1 -> T2) allora fix e : T1 -> T2
            Supportiamo sia Fix che FixV, e trattiamo anche Rec/RecV come zucchero sintattico per Fix/FixV.
         *)

@@ -31,21 +31,33 @@ open PrintExpr;
 use "src/PrettyPrint/PrintStore.sml";
 open PrintStore;
 
-(* Layer 4: Semantics - Store operations (needed by TypeChecker) *)
+(* Layer 4: Operations - Logica di valutazione condivisa (operazioni base) *)
+use "src/Operations/Operators.sml";
+open Operators;
+use "src/Operations/Records.sml";
+open Records;
+use "src/Operations/Fixpoint.sml";
+open Fixpoint;
+
+(* Layer 5: Semantics - Store operations (needed by TypeChecker) *)
 use "src/Semantics/Store.sml";
 open Store;
 
-(* Layer 5: TypeSystem - Sistema di tipi *)
+(* Layer 6: TypeSystem - Sistema di tipi *)
 use "src/TypeSystem/Subtyping.sml";
 open Subtyping;
 use "src/TypeSystem/TypeChecker.sml";
 open TypeChecker;
 
-(* Layer 6: Semantics - Semantica operazionale *)
+(* Layer 7: Semantics - Semantica operazionale *)
 use "src/Semantics/Substitution.sml";
 open Substitution;
-use "src/Semantics/ValueCast.sml";
-open ValueCast;
+
+(* Layer 7b: Operations - Cast e Valutazione Condivisa (necessita Subtyping e Substitution) *)
+use "src/Operations/Casts.sml";
+open Casts;
+use "src/Operations/SharedEvaluationCore.sml";
+open SharedEvaluationCore;
 use "src/Semantics/SmallStep.sml";
 open SmallStep;
 use "src/Semantics/BigStepCBV.sml";
@@ -53,7 +65,7 @@ open BigStepCBV;
 use "src/Semantics/BigStepCBN.sml";
 open BigStepCBN;
 
-(* Layer 7: Evaluation - Valutazione e confronto *)
+(* Layer 8: Evaluation - Valutazione e confronto *)
 use "src/Evaluation/Evaluator.sml";
 open Evaluator;
 use "src/Evaluation/Comparison.sml";
