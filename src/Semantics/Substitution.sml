@@ -1,7 +1,53 @@
-(* Utility di sostituzione delle variabili e alpha-conversion *)
+(* =============================================================================
+ * Scopo: Sostituzione di Variabili e Alpha-Conversion
+ * 
+ * =============================================================================
+ * PANORAMICA
+ * =============================================================================
+ * 
+ * Questo modulo implementa le operazioni fondamentali per la manipolazione
+ * delle variabili nelle espressioni: calcolo delle variabili libere, rinominazione
+ * (alpha-conversion) e sostituzione capture-avoiding. Questi meccanismi sono
+ * essenziali per la corretta semantica del lambda calcolo e dei binding.
+ * 
+ * ===== FUNZIONALITÀ PRINCIPALI =====
+ *
+ * 1. Variabili Libere (free_vars):
+ *    - Calcola l'insieme di variabili libere in un'espressione
+ *    - Considera scope e binding
+ *
+ * 2. Rinominazione (rename_free):
+ *    - Alpha-conversion: rinomina variabili libere
+ *    - Rispetta scope, non entra in binding che shadowano
+ *
+ * 3. Sostituzione (subst):
+ *    - Sostituzione capture-avoiding: [v/x]e
+ *    - Usa alpha-conversion quando necessario per evitare cattura
+ *    - Preserva correttezza semantica
+ *
+ * Correttezza:
+ *   La sostituzione implementata è capture-avoiding, garantendo che il
+ *   significato delle espressioni sia preservato anche in presenza di
+ *   variabili con lo stesso nome in scope diversi.
+ * ============================================================================= *)
 
 structure Substitution = struct
-    (* Calcola le variabili libere di un'espressione *)
+    
+    (* Calcola le variabili libere di un'espressione
+     * 
+     * Scopo: Determinare quali variabili in un'espressione non sono vincolate
+     *        da un binding (lambda, let, rec, ecc.)
+     * 
+     * Parametri:
+     *   - expr: Espressione da analizzare
+     * Restituisce: Lista di nomi di variabili libere (string list)
+     * 
+     * Comportamento:
+     *   - Attraversa ricorsivamente l'espressione
+     *   - Raccoglie variabili, rimuovendo quelle vincolate da binder
+     *   - Usa list_union per combinare variabili da sottoespressioni
+     *   - Usa list_remove per eliminare variabili vincolate
+     *)
     fun free_vars (Syntax.Integer _) = []
         | free_vars (Syntax.Boolean _) = []
         | free_vars Syntax.Skip = []
@@ -29,7 +75,27 @@ structure Substitution = struct
         | free_vars (Syntax.Let (x, _, e1, e2)) = ListOps.list_union (free_vars e1) (ListOps.list_remove x (free_vars e2))
         | free_vars (Syntax.LetCBN (x, _, e1, e2)) = ListOps.list_union (free_vars e1) (ListOps.list_remove x (free_vars e2))
 
-    (* Rinomina le occorrenze libere di "oldv" in "newv" evitando di entrare in scope che shadowano la variabile *)
+    (* Rinomina le occorrenze libere di una variabile
+     * 
+     * Scopo: Alpha-conversion - rinominare una variabile libera in un'espressione
+     *        senza entrare in scope che la vincolano (shadowing)
+     * 
+     * Parametri:
+     *   - old: Nome della variabile da rinominare
+     *   - new: Nuovo nome per la variabile
+     *   - expr: Espressione in cui effettuare la rinominazione
+     * Restituisce: Espressione con occorrenze libere di old rinominate in new
+     * 
+     * Comportamento:
+     *   - Rinomina solo occorrenze libere di old
+     *   - Non attraversa binder che vincolano old (Fn, Let, Rec con parametro = old)
+     *   - Ricorsiva su tutte le sottoespressioni
+     *   - Preserva struttura dell'espressione
+     * 
+     * Nota:
+     *   Usata come parte della sostituzione capture-avoiding per evitare
+     *   conflitti di nomi durante la sostituzione
+     *)
     fun rename_free _ _ (Syntax.Integer n) = Syntax.Integer n
         | rename_free _ _ (Syntax.Boolean b) = Syntax.Boolean b
         | rename_free _ _ Syntax.Skip = Syntax.Skip
@@ -57,7 +123,37 @@ structure Substitution = struct
         | rename_free old new (Syntax.Rec (f, e)) = if f = old then Syntax.Rec (f, e) else Syntax.Rec (f, rename_free old new e)
         | rename_free old new (Syntax.RecV (f, e)) = if f = old then Syntax.RecV (f, e) else Syntax.RecV (f, rename_free old new e)
 
-    fun subst v x (Syntax.Integer n) = Syntax.Integer n (* Sostituzione di variabili: sostituisce x con v nell'espressione *)
+    (* Sostituzione capture-avoiding di variabili
+     * 
+     * Scopo: Sostituire tutte le occorrenze libere di una variabile con un valore,
+     *        evitando la cattura di variabili (capture-avoiding substitution)
+     * 
+     * Parametri:
+     *   - v: Valore (espressione) da sostituire
+     *   - x: Nome della variabile da sostituire
+     *   - expr: Espressione in cui effettuare la sostituzione
+     * Restituisce: Espressione con x sostituito da v (notazione: [v/x]expr)
+     * 
+     * Comportamento:
+     *   - Sostituisce solo occorrenze libere di x
+     *   - Non attraversa binder che vincolano x
+     *   - Usa alpha-conversion quando necessario per evitare cattura:
+     *     * Se un binder usa un nome che appare libero in v
+     *     * Rinomina quel binder con un nome fresco
+     *     * Poi procede con la sostituzione
+     *   - Ricorsiva su tutte le sottoespressioni
+     * 
+     * Correttezza (Capture-Avoiding):
+     *   Per evitare che variabili libere in v vengano catturate da binder
+     *   nell'espressione target, controlla se il nome del binder appare in
+     *   free_vars(v). Se s\u00ec, fa alpha-conversion del binder prima di sostituire.
+     * 
+     * Esempio di Cattura Evitata:
+     *   subst (Var \"y\") \"x\" (Fn (\"y\", t, Var \"x\"))
+     *   - Senza protezione: fn y => y (ERRATO - y catturato!)
+     *   - Con alpha-conversion: fn y_1 => y (CORRETTO)
+     *)
+    fun subst v x (Syntax.Integer n) = Syntax.Integer n
         | subst v x (Syntax.Boolean b) = Syntax.Boolean b
         | subst v x (Syntax.Skip) = Syntax.Skip
         | subst v x (Syntax.Var y) = if x = y then v else Syntax.Var y (* Sostituisce solo se x corrisponde a y *)

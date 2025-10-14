@@ -1,163 +1,336 @@
-(* Valutatore Big-Step CBN *)
+(* =============================================================================
+ * Scopo: Semantica Operazionale Big-Step Call-by-Name (Lazy Evaluation)
+ * 
+ * =============================================================================
+ * PANORAMICA
+ * =============================================================================
+ * 
+ * Questo modulo implementa la semantica operazionale big-step con strategia
+ * call-by-name (lazy evaluation). Sostituisce espressioni SENZA valutarle,
+ * ritardando la valutazione fino a quando il valore è effettivamente necessario.
+ * 
+ * ===== CARATTERISTICHE ARCHITETTURALI =====
+ *
+ * 1. Valutazione Lazy (Call-by-Name):
+ *    - Argomenti NON valutati prima dell'applicazione
+ *    - Sostituzione testuale diretta delle espressioni
+ *    - Valutazione solo quando necessario
+ *    - Possibile ricalcolo multiplo dello stesso argomento
+ *
+ * 2. Sostituzione Diretta:
+ *    - App (fn x => body) arg  ⇓  [arg/x]body (poi valuta)
+ *    - LetCBN x = e1 in e2     ⇓  [e1/x]e2 (poi valuta)
+ *    - Nessuna pre-valutazione di e1 o arg
+ *
+ * 3. Vantaggi Call-by-Name:
+ *    - Può terminare quando CBV divergerebbe
+ *    - Argomenti non usati non vengono mai valutati
+ *    - Supporta naturally infinite data structures (se implementate)
+ *
+ * 4. Svantaggi Call-by-Name:
+ *    - Possibile ricalcolo multiplo dello stesso argomento
+ *    - Difficile ragionare su effetti collaterali
+ *    - Potenzialmente meno efficiente senza memoization
+ *
+ * ===== DIFFERENZE SEMANTICHE =====
+ *
+ * vs BigStepCBV:
+ *   - CBN: sostituisce SENZA valutare (lazy)
+ *   - CBV: valuta PRIMA di sostituire (eager)
+ *   
+ *   Esempio divergenza:
+ *     (fn x => 5) (while true do skip)
+ *     - CBN: termina con 5 (argomento mai valutato)
+ *     - CBV: diverge (valuta argomento infinito)
+ *
+ * vs SmallStep:
+ *   - Big-step CBN: NO stati intermedi
+ *   - Small-step: mostra ogni passo di riduzione
+ *
+ * ===== GIUDIZI DI VALUTAZIONE =====
+ *
+ * Forma: (e, σ) ⇓_CBN (v, σ')
+ * Leggi: "L'espressione e con store σ valuta (CBN) a valore v con store σ'"
+ *
+ * Regola Caratteristica (Applicazione CBN):
+ *   (e1, σ) ⇓ (fn x:T.body, σ1)
+ *   ([e2/x]body, σ1) ⇓ (v, σ2)
+ *   ----------------------------------------
+ *   (e1 e2, σ) ⇓ (v, σ2)
+ *
+ * Nota: e2 NON viene valutato prima della sostituzione
+ * ============================================================================= *)
 
 structure BigStepCBN = struct
-    (* Valutatore big-step call-by-name (non valuta gli argomenti, sostituisce le espressioni) *)
+    
+    (* =========================================================================
+     * FUNZIONE DI VALUTAZIONE PRINCIPALE
+     * ========================================================================= *)
+    
+    (* Valutatore big-step call-by-name
+     * 
+     * Scopo: Valutare espressioni con semantica lazy (call-by-name)
+     * 
+     * Tipo: expr * store -> expr * store
+     * 
+     * Parametri:
+     *   - (exp, s): Espressione da valutare e store iniziale
+     * Restituisce: (valore, store finale)
+     * Solleva: Fail se errore runtime
+     * 
+     * Comportamento Lazy:
+     *   - Applicazione: sostituisce argomento NON valutato
+     *   - Let: sostituisce espressione binding NON valutata
+     *   - Fixpoint: espansione lazy con sostituzione diretta
+     * 
+     * Differenza Chiave vs CBV:
+     *   eval'_cbn NON valuta argomenti prima di sostituirli nel corpo.
+     *   La valutazione avviene solo quando il valore è necessario.
+     *)
     val eval_cbn =
         let fun eval'_cbn (exp, s) =
             case exp of
-                Integer n => (Integer n, s)
-                | Boolean b => (Boolean b, s)
-                | Skip => (Skip, s)
-                | Not e =>
+                (* Riduzione Integer (valore intero)
+                 *
+                 * Scopo: Riconoscere i numeri interi come valori finali nella semantica
+                 * lazy. Restituisce il valore stesso e lo store invariato.
+                 *)
+                Syntax.Integer n => (Syntax.Integer n, s)
+
+                (* Riduzione Boolean (valore booleano)
+                 *
+                 * Scopo: Trattare i booleani true/false come valori in forma normale.
+                 * Restituisce il valore e lo store invariato.
+                 *)
+                | Syntax.Boolean b => (Syntax.Boolean b, s)
+
+                (* Riduzione Skip (comando vuoto)
+                 *
+                 * Scopo: Indicare il completamento di un comando imperativo.
+                 * Restituisce Skip e lo store invariato.
+                 *)
+                | Syntax.Skip => (Syntax.Skip, s)
+
+                (* Riduzione Not (negazione)
+                 *
+                 * Scopo: Valutare l'argomento e applicare la negazione booleana.
+                 * Comportamento: valuta e e applica Operators.apply_not sul risultato.
+                 *)
+                | Syntax.Not e =>
                     let
                         val (v, s1) = eval'_cbn (e, s)
                     in
-                        case v of
-                            Boolean b => (Boolean (not b), s1)
-                            | _ => raise Fail ("La not richiede un valore booleano: " ^ printexp v)
+                        (Operators.apply_not v, s1)
                     end
-                | Op (e1, opr, e2) =>
+
+                (* Riduzione Op (operatori binari)
+                 *
+                 * Scopo: Valutare gli operandi left-to-right (in questo implementazione)
+                 * e applicare l'operatore sui valori risultanti.
+                 *)
+                | Syntax.Op (e1, opr, e2) =>
                     let
                         val (v1, s1) = eval'_cbn (e1, s)
                         val (v2, s2) = eval'_cbn (e2, s1)
                     in
-                        case (v1, opr, v2) of
-                            (* Arithmetic *)
-                            (Integer n1, Plus, Integer n2) => (Integer (n1 + n2), s2)
-                            | (Integer n1, Minus, Integer n2) => (Integer (n1 - n2), s2)
-                            | (Integer n1, Times, Integer n2) => (Integer (n1 * n2), s2)
-                            | (Integer n1, Div, Integer n2) => if n2 = 0 then raise Fail "Runtime: divisione per zero" else (Integer (n1 div n2), s2)
-                            | (Integer n1, Mod, Integer n2) => if n2 = 0 then raise Fail "Runtime: modulo per zero" else (Integer (n1 mod n2), s2)
-                            (* Comparisons *)
-                            | (Integer n1, Eq, Integer n2) => (Boolean (n1 = n2), s2)
-                            | (Integer n1, NEQ, Integer n2) => (Boolean (n1 <> n2), s2)
-                            | (Integer n1, LT, Integer n2) => (Boolean (n1 < n2), s2)
-                            | (Integer n1, LTEQ, Integer n2) => (Boolean (n1 <= n2), s2)
-                            | (Integer n1, GT, Integer n2) => (Boolean (n1 > n2), s2)
-                            | (Integer n1, GTEQ, Integer n2) => (Boolean (n1 >= n2), s2)
-                            (* Boolean ops *)
-                            | (Boolean b1, And, Boolean b2) => (Boolean (b1 andalso b2), s2)
-                            | (Boolean b1, Or, Boolean b2) => (Boolean (b1 orelse b2), s2)
-                            (* Structural equality for bools and records *)
-                            | (Boolean b1, Eq, Boolean b2) => (Boolean (b1 = b2), s2)
-                            | (Boolean b1, NEQ, Boolean b2) => (Boolean (b1 <> b2), s2)
-                            | (Record f1, Eq, Record f2) => (Boolean (f1 = f2), s2)
-                            | (Record f1, NEQ, Record f2) => (Boolean (not (f1 = f2)), s2)
-                            | _ => raise Fail ("Tipo incompatibile nelle operazioni: valori ricevuti " ^ printexp v1 ^ " " ^ printexp v2)
+                        (Operators.apply_operator (v1, opr, v2), s2)
                     end
-                | If (e1, e2, e3) =>
+                (* Riduzione If (condizionale)
+                 *
+                 * Scopo: Valutare la guardia e scegliere il ramo corrispondente.
+                 * Comportamento: come in CBV, la guardia viene valutata; qui la
+                 * semantica complessiva è CBN per gli argomenti e le sostituzioni.
+                 *)
+                | Syntax.If (e1, e2, e3) =>
                     let val (v1, s1) = eval'_cbn (e1, s)
                     in case v1 of
-                        Boolean true => eval'_cbn (e2, s1)
-                        | Boolean false => eval'_cbn (e3, s1)
-                        | _ => raise Fail ("La condizione dell'if deve essere booleana, valore: " ^ printexp v1)
+                        Syntax.Boolean true => eval'_cbn (e2, s1)
+                        | Syntax.Boolean false => eval'_cbn (e3, s1)
+                        | _ => raise Fail ("La condizione dell'if deve essere booleana, valore: " ^ PrintExpr.printexp v1)
                     end
-                | Deref l => (case lookup (s, l) of SOME n => (Integer n, s) | NONE => raise Fail ("Locazione non definita: " ^ l))
-                | Assign (l, e) =>
+                (* Riduzione Deref (lettura store)
+                 *
+                 * Scopo: Ottenere il valore memorizzato in una locazione.
+                 * Solleva Fail se la locazione non esiste.
+                 *)
+                | Syntax.Deref l => (case Store.lookup (s, l) of SOME n => (Syntax.Integer n, s) | NONE => raise Fail ("Locazione non definita: " ^ l))
+
+                (* Riduzione Assign (assegnamento)
+                 *
+                 * Scopo: Valutare l'espressione e aggiornare lo store con il valore
+                 * se è un intero. Restituisce Skip e lo store aggiornato.
+                 *)
+                | Syntax.Assign (l, e) =>
                     let val (v, s1) = eval'_cbn (e, s)
                     in case v of
-                        Integer n => (case update (s1, (l, n)) of SOME s' => (Skip, s') | NONE => raise Fail ("Impossibile aggiornare la locazione: " ^ l))
+                        Syntax.Integer n => (case Store.update (s1, (l, n)) of SOME s' => (Syntax.Skip, s') | NONE => raise Fail ("Impossibile aggiornare la locazione: " ^ l))
                         | _ => raise Fail "Solo valori interi possono essere assegnati"
                     end
-                | Seq (e1, e2) => let val (_, s1) = eval'_cbn (e1, s) in eval'_cbn (e2, s1) end
-                | While (e1, e2) => let val (v1, s1) = eval'_cbn (e1, s) in case v1 of Boolean true => let val (_, s2) = eval'_cbn (e2, s1) in eval'_cbn (While(e1,e2), s2) end | Boolean false => (Skip, s1) | _ => raise Fail "La condizione del while deve essere booleana" end
-                | Choice (e1, e2) => if rand() < 0.5 then eval'_cbn (e1, s) else eval'_cbn (e2, s)
-                | Parallel (e1, e2) => let val (_, s1) = eval'_cbn (e1, s) val (_, s2) = eval'_cbn (e2, s1) in (Skip, s2) end
-                | Await (e1, e2) => eval_await (e1, e2, s, eval'_cbn)
-                | Var x => raise Fail ("Variabile non definita: " ^ x)
-                | Fn (x, t, e) => (Fn (x, t, e), s)
-                | App (e1, e2) =>
+                (* Riduzione Seq (sequenza)
+                 *
+                 * Scopo: Eseguire e1 poi e2, threading lo store.
+                 *)
+                | Syntax.Seq (e1, e2) => let val (_, s1) = eval'_cbn (e1, s) in eval'_cbn (e2, s1) end
+
+                (* Riduzione While (ciclo)
+                 *
+                 * Scopo: Valutare la condizione e, se true, eseguire il corpo e ricorrere.
+                 *)
+                | Syntax.While (e1, e2) => let val (v1, s1) = eval'_cbn (e1, s) in case v1 of Syntax.Boolean true => let val (_, s2) = eval'_cbn (e2, s1) in eval'_cbn (Syntax.While(e1,e2), s2) end | Syntax.Boolean false => (Syntax.Skip, s1) | _ => raise Fail "La condizione del while deve essere booleana" end
+
+                (* Riduzione Choice (scelta casuale)
+                 *
+                 * Scopo: Scegliere un ramo in modo pseudo-casuale e valutarlo.
+                 *)
+                | Syntax.Choice (e1, e2) => if RandomUtil.rand() < 0.5 then eval'_cbn (e1, s) else eval'_cbn (e2, s)
+
+                (* Riduzione Parallel (approssimazione sequenziale della concorrenza)
+                 *
+                 * Scopo: Fornire una semantica deterministica che rappresenta
+                 * una possibile schedulazione (qui prima e1 poi e2).
+                 *)
+                | Syntax.Parallel (e1, e2) => let val (_, s1) = eval'_cbn (e1, s) val (_, s2) = eval'_cbn (e2, s1) in (Syntax.Skip, s2) end
+
+                (* Riduzione Await (delegata)
+                 *
+                 * Scopo: Delegare la logica atomica di await a SharedEvaluationCore
+                 * passando il valutatore locale per preservare lo store.
+                 *)
+                | Syntax.Await (e1, e2) => SharedEvaluationCore.eval_await (e1, e2, s, eval'_cbn)
+
+                (* Riduzione Var (variabile libera)
+                 *
+                 * Scopo: Segnalare errori su variabili libere; il valutatore assume
+                 * termini chiusi (closed terms).
+                 *)
+                | Syntax.Var x => raise Fail ("Variabile non definita: " ^ x)
+                
+                (* Funzioni: già valori *)
+                (* Riduzione Fn (funzione/lambda)
+                 *
+                 * Scopo: Considerare le funzioni come valori (closure sintattiche).
+                 * Comportamento: Restituisce la funzione stessa e lo store invariato.
+                 *)
+                | Syntax.Fn (x, t, e) => (Syntax.Fn (x, t, e), s)
+                
+                (* Applicazione funzione (Call-by-Name) - DIFFERENZA CHIAVE vs CBV
+                 * 
+                 * Regola CBN:
+                 *   (e1, σ) ⇓ (fn x:T.body, σ1)
+                 *   ([e2/x]body, σ1) ⇓ (v, σ2)
+                 *   -------------------------------------
+                 *   (e1 e2, σ) ⇓ (v, σ2)
+                 * 
+                 * Differenza Critica:
+                 *   - CBN: e2 NON viene valutato prima della sostituzione
+                 *   - CBV: e2 viene valutato a v2, poi [v2/x]body
+                 * 
+                 * Conseguenze:
+                 *   - Se x non usato in body: e2 mai valutato (efficiente!)
+                 *   - Se x usato multiple volte: e2 ricalcolato ogni volta (inefficiente!)
+                 *   - Se e2 diverge ma x non usato: CBN termina, CBV diverge
+                 * 
+                 * Esempio:
+                 *   (fn x => 5) (while true do skip)
+                 *   CBN: ⇓ 5  (loop mai valutato)
+                 *   CBV: diverge (loop valutato prima)
+                 *)
+                | Syntax.App (e1, e2) =>
                     let val (v1, s1) = eval'_cbn (e1, s)
                     in case v1 of
-                        (* In CBN non valutiamo e2: sostituiamo l'espressione e poi valutiamo il corpo *)
-                        Fn (x, t, body) =>
-                        eval'_cbn (subst e2 x body, s1)
-                        | _ => raise Fail ("Applicazione non su funzione: " ^ printexp v1)
+                        Syntax.Fn (x, t, body) =>
+                        eval'_cbn (Substitution.subst e2 x body, s1)
+                        | _ => raise Fail ("Applicazione non su funzione: " ^ PrintExpr.printexp v1)
                     end
-                | AppCBN (e1, e2) =>
+                
+                (* Riduzione AppCBN (alias di App in CBN)
+                 *
+                 * Scopo: Preservare la compatibilità sintattica con applicazioni
+                 * dichiarate esplicitamente CBN; semanticamente equivalente ad App qui.
+                 *)
+                | Syntax.AppCBN (e1, e2) =>
                     let val (v1, s1) = eval'_cbn (e1, s)
                     in case v1 of
-                        Fn (x, t, body) => eval'_cbn (subst e2 x body, s1)
-                        | _ => raise Fail ("Applicazione CBN non su funzione: " ^ printexp v1)
+                        Syntax.Fn (x, t, body) => eval'_cbn (Substitution.subst e2 x body, s1)
+                        | _ => raise Fail ("Applicazione CBN non su funzione: " ^ PrintExpr.printexp v1)
                     end
-                | Record fields => 
-                    let fun eval_fields [] st acc = (Record (rev acc), st)
-                        | eval_fields ((l,e)::rest) st acc = let val (v, st') = eval'_cbn (e, st) in eval_fields rest st' ((l,v)::acc) end
-                    in eval_fields fields s [] end
-                | Proj (lab, e) => let val (v, s') = eval'_cbn (e, s) in case v of Record fields => let fun find [] = raise Fail ("Label non trovata nella proiezione big-step: " ^ lab) | find ((l,v)::rest) = if l = lab then v else find rest in (find fields, s') end | _ => raise Fail ("Proiezione su espressione non-record: " ^ printexp v) end
-                | Let (x, t, e1, e2) => let val (v1, s1) = eval'_cbn (e1, s) in eval'_cbn (subst v1 x e2, s1) end
-                | LetCBN (x, t, e1, e2) => eval'_cbn (subst e1 x e2, s)
-                | Fix e =>
-                    (* CBN: fix e => e (fix e) *)
-                    eval'_cbn (App (e, Fix e), s)
-                | Rec (f, b) =>
-                    (* rec f.B = fix b ; si aspetta che b sia già una funzione correttamente annotata *)
-                    eval'_cbn (Fix b, s)
-                | FixV e =>
-                    (* CBN: trattiamo fix_v in modo simile a fix sotto la semantica call-by-name: valutazione lazy *)
-                    eval'_cbn (App (e, FixV e), s)
-                | RecV (f, b) =>
-                    (* rec_v f.B = fix_v b ; si aspetta che b sia già una funzione correttamente annotata *)
-                    eval'_cbn (FixV b, s)
-                | Cast (t, e) => 
-                    let val (v, s1) = eval'_cbn (e, s) in (
-                        case (t, v) of 
-                            (RecordType targetFields, Record srcFields) => 
-                                let fun find_field [] lab = NONE 
-                                    | find_field ((l,v)::rest) lab = if l = lab then SOME v else find_field rest lab 
-                                    fun build [] acc = (Record (rev acc), s1) 
-                                        | build ((lab, treq)::rest) acc = (
-                                            case find_field srcFields lab of 
-                                                SOME fv => (
-                                                    case arg_type_of_value fv of 
-                                                        SOME tv => 
-                                                            if subtype tv treq then build rest ((lab, fv)::acc) 
-                                                            else 
-                                                                raise Fail (
-                                                                    "Runtime: downcast fallito per campo '" ^ lab ^ "': atteso tipo " ^ (type_name treq) ^ ", ma ottenuto " ^ (type_name tv) ^ ". Valore sorgente del campo: " ^ printexp fv ^ ". Tipo target richiesto: " ^ (type_name t) ^ "."
-                                                                )
-                                                        | NONE => raise Fail (
-                                                            "Runtime: downcast fallito per campo '" ^ lab ^ "': tipo del campo sorgente non riconosciuto. Valore sorgente del campo: " ^ printexp fv ^ "."
-                                                        )
-                                                )
-                                                | NONE => (
-                                                    let val srcTypeStr = (
-                                                        case arg_type_of_value (Record srcFields) of 
-                                                            SOME st => type_name st 
-                                                            | NONE => "sconosciuto"
-                                                    ) in 
-                                                        raise Fail (
-                                                            "Runtime: downcast fallito: il valore runtime non contiene il campo '" ^ lab ^ "' richiesto dal tipo target " ^ (type_name t) ^ " (valore sorgente: " ^ srcTypeStr ^ ")"
-                                                        ) 
-                                                    end
-                                                )
-                                        ) in build targetFields [] 
-                                    end 
-                                    | (_, _) => (
-                                        case (t, v) of 
-                                            (Arrow (argT, resT), Fn (_, srcParamT, _)) => (
-                                                if subtype argT srcParamT then (v, s1) 
-                                                else 
-                                                    raise Fail (
-                                                        "Runtime: downcast fallito a tipo " ^ (type_to_string t) ^ ": parametro incompatibile. Il valore sorgente è una funzione con parametro " ^ (type_to_string srcParamT) ^ ", ma il contesto richiede una funzione che accetti " ^ (type_to_string argT) ^ ".\n" ^ "Per la controvarianza degli argomenti serve: " ^ (type_to_string argT) ^ " <: " ^ (type_to_string srcParamT)
-                                                    )
-                                            ) 
-                                            | _ => 
-                                                if value_has_type v t then (v, s1) 
-                                                else (
-                                                    let val srcTypeStr = (
-                                                        case arg_type_of_value v of 
-                                                            SOME st => type_to_string st 
-                                                            | NONE => "sconosciuto"
-                                                    ) 
-                                                    in 
-                                                        raise Fail (
-                                                            "Runtime: downcast fallito a tipo " ^ (type_to_string t) ^ " da tipo " ^ srcTypeStr ^ ".\nValore sorgente: " ^ value_to_string v ^ ".\nControllo fallito: il valore runtime non è compatibile con il tipo target."
-                                                        ) 
-                                                    end
-                                                )
-                                    )
-                    ) 
+                (* Riduzione Record (valutazione campi)
+                 *
+                 * Scopo: Valutare i campi del record secondo la semantica CBN
+                 * delegando al modulo Records la logica di valutazione dei campi.
+                 *)
+                | Syntax.Record fields => 
+                    Records.eval_fields eval'_cbn fields s
+                (* Riduzione Proj (proiezione campo)
+                 *
+                 * Scopo: Estrarre il valore del campo lab da un record valutato.
+                 *)
+                | Syntax.Proj (lab, e) => 
+                    let val (v, s') = eval'_cbn (e, s) 
+                    in 
+                        case v of 
+                            Syntax.Record fields => (Records.lookup_field lab fields, s')
+                          | _ => raise Fail ("Proiezione su espressione non-record: " ^ PrintExpr.printexp v) 
+                    end
+                (* Riduzione Let (binding)
+                 *
+                 * Scopo: Valutare e1 e sostituire il valore nel corpo; convenzionalmente
+                 * Let valuta il binding anche in CBN in questa implementazione.
+                 *)
+                | Syntax.Let (x, t, e1, e2) => 
+                    let val (v1, s1) = eval'_cbn (e1, s) 
+                    in eval'_cbn (Substitution.subst v1 x e2, s1) end
+                
+                (* LetCBN: Let puro call-by-name
+                 * 
+                 * Regola:
+                 *   let x = e1 in e2  ⇓  [e1/x]e2
+                 * 
+                 * e1 NON viene valutato, sostituito direttamente.
+                 * Comportamento identico ad applicazione CBN.
+                 *)
+                | Syntax.LetCBN (x, t, e1, e2) => 
+                    eval'_cbn (Substitution.subst e1 x e2, s)
+                
+                (* Fixpoint call-by-name (lazy unfolding)
+                 * 
+                 * Semantica: fix e ⇓ e (fix e)
+                 * 
+                 * In CBN non serve wrapper:
+                 *   - Espansione diretta: fix e = e (fix e)
+                 *   - (fix e) non viene valutato grazie a lazy evaluation
+                 *   - Ricorsione si innesca solo quando necessario
+                 * 
+                 * Confronto con CBV:
+                 *   - CBN: espansione diretta, nessun wrapper
+                 *   - CBV: richiede wrapper per evitare loop infinito immediato
+                 *)
+                | Syntax.Fix e =>
+                    eval'_cbn (Syntax.App (e, Syntax.Fix e), s)
+                
+                (* Rec: zucchero sintattico per Fix *)
+                | Syntax.Rec (f, b) =>
+                    eval'_cbn (Syntax.Fix b, s)
+                
+                (* Riduzione FixV (variante del fix)
+                 *
+                 * Scopo: Trattato come Fix in CBN; distinzione principale è per CBV.
+                 *)
+                | Syntax.FixV e =>
+                    eval'_cbn (Syntax.App (e, Syntax.FixV e), s)
+                
+                (* RecV: zucchero sintattico per FixV *)
+                | Syntax.RecV (f, b) =>
+                    eval'_cbn (Syntax.FixV b, s)
+                (* Riduzione Cast (conversione di tipo runtime)
+                 *
+                 * Scopo: Valutare l'espressione interna e applicare la conversione di tipo
+                 * sul valore risultante. Se la conversione fallisce viene rilanciata Fail.
+                 *)
+                | Syntax.Cast (t, e) =>
+                    let val (v, s1) = eval'_cbn (e, s) in
+                        (Casts.value_cast_to_type (t, v), s1)
+                        handle Fail msg => raise Fail msg
                     end
         in eval'_cbn end
 end;
