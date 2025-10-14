@@ -1,8 +1,55 @@
-(* Utility di comparazione semantica *)
+(* =============================================================================
+ * Scopo: Comparazione Semantiche - Testing e Validazione tra Strategie
+ * 
+ * =============================================================================
+ * PANORAMICA
+ * =============================================================================
+ * 
+ * Questo modulo fornisce utility per confrontare i risultati della valutazione
+ * tra diverse strategie semantiche (Small-step, Big-step CBV, Big-step CBN).
+ * Utile per testing, validazione e dimostrazioni didattiche.
+ * 
+ * ===== FUNZIONALITÀ PRINCIPALI =====
+ *
+ * 1. comparaSemantiche (Small-step vs Big-step CBV):
+ *    - Esegue stessa espressione con entrambe le strategie
+ *    - Confronta risultati finali (valore e store)
+ *    - Gestisce errori e li confronta
+ *    - Output colorato per leggibilità
+ *
+ * 2. comparaSemanticheCBN (Small-step vs Big-step CBN):
+ *    - Versione per confronto con semantica call-by-name
+ *    - Stessa logica ma usa evaluator CBN
+ *
+ * Output:
+ *   - Mostra risultati di entrambe le strategie
+ *   - Indica se coincidono (✓) o differiscono (⚡)
+ *   - Mostra errori quando presenti
+ * ============================================================================= *)
 
 structure Comparison = struct
-    (* Confronta i risultati di small-step e big-step (CBV) per una data espressione e store.
-    Stampa i risultati e indica se coincidono o differiscono. Gestisce anche errori. *)
+    
+    (* Confronta Small-step e Big-step CBV
+     * 
+     * Scopo: Verificare equivalenza semantica tra strategie per testing
+     * 
+     * Parametri:
+     *   - nome: Nome del test (per output)
+     *   - exp: Espressione da valutare
+     *   - store: Store iniziale
+     * Restituisce: unit (stampa risultati)
+     * 
+     * Comportamento:
+     *   1. Valuta exp con Small-step, cattura risultato o errore
+     *   2. Valuta exp con Big-step CBV, cattura risultato o errore
+     *   3. Confronta risultati:
+     *      - Coincidono se: entrambi successo con stesso valore+store
+     *                      o entrambi errore con stesso messaggio
+     *   4. Stampa output formattato con colori:
+     *      - Verde (✓) se coincidono
+     *      - Giallo (⚡) se differiscono
+     *      - Rosso (❌) per errori
+     *)
     fun comparaSemantiche (nome, exp, store) =
         let
             val _ = Colors.print_colored (Colors.bold ^ Colors.cyan) "\n━━━━━━━━━━ "; val _ = TextIO.print(nome); val _ = Colors.println_colored (Colors.bold ^ Colors.cyan) " ━━━━━━━━━━"

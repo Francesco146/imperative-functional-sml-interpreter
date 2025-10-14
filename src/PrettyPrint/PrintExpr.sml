@@ -1,7 +1,38 @@
-(* Utility di stampa delle espressioni *)
+(* =============================================================================
+ * Scopo: Pretty-Printing di Espressioni
+ * 
+ * =============================================================================
+ * PANORAMICA
+ * =============================================================================
+ * 
+ * Questo modulo fornisce funzioni per convertire espressioni AST in stringhe
+ * leggibili. Usato per output del REPL, messaggi di errore e debugging.
+ * Produce rappresentazione testuale che riflette la sintassi concreta del
+ * linguaggio.
+ * 
+ * ===== FUNZIONALITÀ PRINCIPALI =====
+ *
+ * 1. printop:
+ *    - Converte operatori in simboli testuali
+ *    - Formato infisso con spaziatura
+ *
+ * 2. printexp:
+ *    - Converte espressioni complete in stringhe
+ *    - Gestisce precedenza con parentesi
+ *    - Ricorsiva su sottoespressioni
+ *    - Supporta tutti i costrutti del linguaggio
+ * ============================================================================= *)
 
 structure PrintExpr = struct
-    (* Funzioni di pretty-printing *)
+    
+    (* Converte operatore in simbolo testuale
+     * 
+     * Scopo: Rappresentazione leggibile degli operatori per pretty-printing
+     * 
+     * Parametri:
+     *   - oper: Operatore da convertire
+     * Restituisce: Stringa con simbolo dell'operatore con spaziatura
+     *)
     fun printop Syntax.Plus = " + "
     |   printop Syntax.Minus = " - "
     |   printop Syntax.Times = " * "
@@ -16,7 +47,23 @@ structure PrintExpr = struct
     |   printop Syntax.And = " && "
     |   printop Syntax.Or = " || ";
 
-    (* Converte espressioni in stringhe per la stampa *)
+    (* Converte espressioni in stringhe per la stampa 
+     * 
+     * Scopo: Rappresentazione leggibile di espressioni AST
+     * 
+     * Parametri:
+     *   - expr: Espressione da convertire
+     * Restituisce: Stringa rappresentante l'espressione
+     * 
+     * Comportamento:
+     *   - Gestisce tutti i costrutti del linguaggio
+     *   - Usa parentesi per rispettare precedenza e chiarezza
+     *   - Ricorsiva su sottoespressioni
+     *   - Integra PrintType per tipi in funzioni, let, cast
+     * 
+     * Utilizzo:
+     *   Usato per output del REPL, messaggi di errore e debugging
+     *)
     fun printexp(Syntax.Integer n) = Int.toString n
     |   printexp(Syntax.Boolean b) = if b then "true" else "false"
     |   printexp(Syntax.Op(e1, opr, e2)) = "(" ^ (printexp e1) ^ (printop opr) ^ (printexp e2) ^ ")"

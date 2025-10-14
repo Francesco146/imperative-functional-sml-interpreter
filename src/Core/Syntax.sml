@@ -1,7 +1,54 @@
-(* AST e operatori *)
+(* =============================================================================
+ * Scopo: Abstract Syntax Tree (AST) e Definizioni Sintattiche
+ * 
+ * =============================================================================
+ * PANORAMICA
+ * =============================================================================
+ * 
+ * Questo modulo definisce la sintassi astratta completa del linguaggio tramite
+ * datatype SML. Rappresenta tutti i costrutti del linguaggio: espressioni
+ * aritmetiche, booleane, funzionali, imperative, concorrenti e con sottotipi.
+ * 
+ * ===== CATEGORIE DI COSTRUTTI =====
+ *
+ * 1. Valori Primitivi:
+ *    - Integer, Boolean
+ *
+ * 2. Operatori:
+ *    - Aritmetici: Plus, Minus, Times, Div, Mod
+ *    - Confronto: Eq, NEQ, LT, LTEQ, GT, GTEQ
+ *    - Booleani: And, Or, Not
+ *
+ * 3. Costrutti Funzionali:
+ *    - Fn (lambda), App (applicazione)
+ *    - Let, LetCBN (let bindings)
+ *    - Fix, FixV, Rec, RecV (ricorsione)
+ *
+ * 4. Costrutti Imperativi:
+ *    - Assign, Deref (riferimenti mutabili)
+ *    - Seq (sequenza), While
+ *    - Skip (no-op)
+ *
+ * 5. Costrutti Concorrenti:
+ *    - Parallel (esecuzione parallela)
+ *    - Choice (scelta non-deterministica)
+ *    - Await (sincronizzazione atomica)
+ *
+ * 6. Record e Sottotipi:
+ *    - Record (record di campi)
+ *    - Proj (proiezione di campo)
+ *    - Cast (downcast di tipo)
+ * ============================================================================= *)
 
 structure Syntax = struct
-    (* Operazioni supportate nel linguaggio *)
+    
+    (* Operatori binari supportati nel linguaggio
+     * 
+     * Categorie:
+     *   - Aritmetici: Plus, Minus, Times, Div, Mod
+     *   - Confronto: Eq, NEQ, LT, LTEQ, GT, GTEQ
+     *   - Booleani: And, Or
+     *)
     datatype oper = Plus      (* + *)
                   | Minus     (* - *)
                   | Times     (* * *)

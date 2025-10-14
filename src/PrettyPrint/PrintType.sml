@@ -1,7 +1,49 @@
-(* Utility di stampa dei Tipi *)
+(* =============================================================================
+ * Scopo: Pretty-Printing di Tipi
+ * 
+ * =============================================================================
+ * PANORAMICA
+ * =============================================================================
+ * 
+ * Questo modulo fornisce funzioni per convertire tipi in stringhe leggibili.
+ * Usato per messaggi di errore del type checker, output di debug e
+ * visualizzazione di tipi nel REPL.
+ * 
+ * ===== FUNZIONALITÀ PRINCIPALI =====
+ *
+ * 1. type_name:
+ *    - Converte tipo in nome leggibile
+ *    - Formato conciso per messaggi
+ *
+ * 2. type_to_string:
+ *    - Conversione dettagliata di tipi
+ *    - Equivalente a type_name (alias)
+ *
+ * 3. printtype:
+ *    - Alias per type_to_string
+ *    - Usato per consistenza con PrintExpr
+ * 
+ * Formati:
+ *   - Tipi base: "int", "bool", "unit"
+ *   - Arrow: "T1 -> T2"
+ *   - Record: "{ field1 : T1, field2 : T2, ... }"
+ * ============================================================================= *)
 
 structure PrintType = struct
-    (* Helper per stampare un nome umano leggibile per un tipo_L1 *)
+    
+    (* Converte tipo in nome leggibile
+     * 
+     * Scopo: Rappresentazione concisa di tipi per messaggi e output
+     * 
+     * Parametri:
+     *   - type: Tipo da convertire
+     * Restituisce: Stringa rappresentante il tipo
+     * 
+     * Comportamento:
+     *   - Tipi base: nomi semplici
+     *   - Arrow: notazione infissa con ->
+     *   - Record: formato con graffe e campi separati da virgole
+     *)
     fun type_name Types.int = "int"
         | type_name Types.bool = "bool"
         | type_name Types.unit = "unit"

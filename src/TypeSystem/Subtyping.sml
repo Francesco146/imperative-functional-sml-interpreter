@@ -1,9 +1,56 @@
-(* Controllo dei sottotipi *)
+(* =============================================================================
+ * Scopo: Sistema di Sottotipi (Subtyping)
+ * 
+ * =============================================================================
+ * PANORAMICA
+ * =============================================================================
+ * 
+ * Questo modulo implementa la relazione di sottotipo per il sistema di tipi
+ * del linguaggio. Supporta sottotipizzazione strutturale per record e
+ * sottotipizzazione per funzioni con controvarianza negli argomenti e
+ * covarianza nei risultati.
+ * 
+ * ===== FUNZIONALITÀ PRINCIPALI =====
+ *
+ * 1. Relazione di Sottotipo (subtype):
+ *    - Riflessiva: ogni tipo è sottotipo di se stesso
+ *    - Transitiva: se T1 <: T2 e T2 <: T3 allora T1 <: T3
+ *
+ * 2. Sottotipizzazione Record (Width/Depth/Permutation):
+ *    - Width: record con più campi <: record con meno campi
+ *    - Depth: sottotipizzazione ricorsiva sui tipi dei campi
+ *    - Permutation: l'ordine dei campi non conta
+ *
+ * 3. Sottotipizzazione Funzioni (Controvarianza/Covarianza):
+ *    - T1' -> T2' <: T1 -> T2 se:
+ *      * T1 <: T1' (controvarianza argomenti)
+ *      * T2' <: T2 (covarianza risultati)
+ * 
+ * Proprietà:
+ *   - Soundness: la sottotipizzazione preserva safety del tipo
+ *   - Completeness: riconosce tutte le relazioni valide
+ * ============================================================================= *)
 
 structure Subtyping = struct
-    (* Sottotipi: riflessivo, transitivo, con regole per record e funzioni *)
+    
+    (* Verifica relazione di sottotipo tra due tipi
+     * 
+     * Scopo: Determinare se t1 è sottotipo di t2 (notazione: t1 <: t2)
+     * 
+     * Parametri:
+     *   - t1: Potenziale sottotipo
+     *   - t2: Potenziale supertipo
+     * Restituisce: true se t1 <: t2, false altrimenti
+     * 
+     * Comportamento:
+     *   - Tipi base: sottotipi solo di se stessi
+     *   - Arrow: controvarianza parametri, covarianza risultati
+     *   - Record: width/depth/permutation subtyping
+     *   - Riflessiva: t <: t per ogni t
+     *   - Transitiva: implementata ricorsivamente
+     *)
     fun subtype t1 t2 =
-            (* helper: controlla la lista dei campi dei record ignorando l'ordine convertendoli in una ricerca simile ad una mappa *)
+            (* Helper: cerca tipo di un campo per etichetta in lista campi record *)
             let fun find_type [] lab = NONE
                     | find_type ((l,t)::rest) lab = if l = lab then SOME t else find_type rest lab
                     (* Per la sottotipizzazione dei record seguiamo le regole width/depth/perm:
