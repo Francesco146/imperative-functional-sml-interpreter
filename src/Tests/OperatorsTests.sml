@@ -7,8 +7,8 @@ val _ = println_colored (bold ^ bright_magenta) "\n===== 🧪 TEST OPERATORI ===
 val test_div_zero = Op(Integer 1, Div, Integer 0);
 val _ = print_colored bright_yellow "\n⚡ Test: ";
 val _ = TextIO.print("Divisione per zero\n");
-val _ = (printreduce(test_div_zero, []) handle Fail s => println_colored bright_red ("Caught expected runtime error: " ^ s));
-val _ = (comparaSemantiche("Divisione per zero", test_div_zero, [])) handle Fail s => println_colored bright_red ("Caught expected runtime error in comparaSemantiche: " ^ s);
+val _ = (printreduce(test_div_zero, []) handle Fail s => println_colored bright_red ("Catturato errore di runtime atteso: " ^ s));
+val _ = (comparaSemantiche("Divisione per zero", test_div_zero, [])) handle Fail s => println_colored bright_red ("Catturato errore di runtime atteso in comparaSemantiche: " ^ s);
 
 (* Not booleano: not true => false *)
 (* not true *)
@@ -60,5 +60,5 @@ val _ = comparaSemantiche("EQ su record con campi in ordine diverso", test_eq_re
 val test_assign_non_int = Assign("x", Op(Boolean true, And, Boolean false));
 val _ = print_colored bright_yellow "\n⚡ Test: ";
 val _ = TextIO.print("Assegnamento non intero\n");
-val _ = (printreduce(test_assign_non_int, []) handle Fail s => println_colored bright_red ("Caught expected runtime error: " ^ s));
-val _ = (comparaSemantiche("Assegnamento non intero", test_assign_non_int, [])) handle Fail s => println_colored bright_red ("Caught expected runtime error in comparaSemantiche: " ^ s);
+val _ = (printreduce(test_assign_non_int, []) handle Fail s => println_colored bright_red ("Catturato errore di runtime atteso: " ^ s));
+val _ = (comparaSemantiche("Assegnamento non intero", test_assign_non_int, [])) handle Fail s => println_colored bright_red ("Catturato errore di runtime atteso in comparaSemantiche: " ^ s);

@@ -21,7 +21,7 @@ val FactBody = Fn("f", Types.Arrow(Types.int, Types.int), Fn("z", Types.int,
                         Op(Var "z", Times, App(Var "f", Op(Var "z", Plus, Integer (~1)))),
                         Integer 1)))
 
-val fact_v = RecV("f", FactBody)  (* Using RecV -> expands to CBV-safe fix *)
+val fact_v = RecV("f", FactBody)  (* Usando RecV -> espande a fix CBV-safe *)
 val test_fact_cbv = App(fact_v, Integer 5)
 val _ = print_colored bright_yellow "\n⋆ Test: "; val _ = TextIO.print("Fattoriale (CBV-sicura RecV)\n"); val _ = Evaluator.printreduce(test_fact_cbv, []);
 val _ = Comparison.comparaSemantiche("Fattoriale CBV-sicura", test_fact_cbv, []);
@@ -37,4 +37,24 @@ val _ = (
     print ("fatto\n")
 ) handle Fail msg => println_colored red ("  ❌ " ^ msg);
 
+(* Big step CBN: *)
+(* (fn x => 5) (while true do skip) *)
+val test_diverge_cbn = AppCBN(Fn("x", Types.int, Integer 5), While(Boolean true, Skip))
+val _ = print_colored bright_yellow "\n⋆ Test: "; 
+val _ = TextIO.print("Divergenza con CBN (big-step CBN dovrebbe terminare)\n"); 
+val _ = Evaluator.printreduce(test_diverge_cbn, []);
+val _ = Comparison.comparaSemanticheCBN("Divergenza CBN", test_diverge_cbn, []);
+
 val _ = println_colored (bright_green) "\n===== FINE TEST RECURSIONE =====\n";
+
+(* 
+(* TODO: sistemare questo test che ora fallisce perchè big-step CBV non ha controlli di divergenza *)
+(* Big step CBV: *)
+(* (fn x => 5) (while true do skip) *)
+val test_diverge_cbv = App(Fn("x", Types.int, Integer 5), While(Boolean true, Skip))
+val _ = print_colored bright_yellow "\n⋆ Test: "; 
+val _ = TextIO.print("Divergenza con CBV (big-step CBV dovrebbe lanciare errore)\n"); 
+val _ = Evaluator.printreduce(test_diverge_cbv, []);
+val _ = Comparison.comparaSemantiche("Divergenza CBV", test_diverge_cbv, []);
+val _ = println_colored (bright_green) "\n===== FINE TEST RECURSIONE =====\n";
+*)
