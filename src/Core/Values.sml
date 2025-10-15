@@ -56,13 +56,15 @@ structure Values = struct
         | is_value Syntax.Skip = true
         | is_value (Syntax.Fn (x, t, e)) = true  (* Le funzioni sono valori *)
         | is_value (Syntax.Record fields) = List.all (fn (_,e) => is_value e) fields
+        | is_value (Syntax.Loc _) = true         (* Locazioni sono valori *)
         | is_value _ = false
 
-    (* Converte un valore in stringa leggibile
+    (* Converte un valore in stringa leggibile con tipo opzionale
      * 
      * Scopo: Pretty-printing di valori per output e debug
      * 
      * Parametri:
+     *   - typeOpt: SOME tipo se disponibile (per mostrare signature completa), NONE altrimenti
      *   - value: Valore da convertire (deve essere is_value = true)
      * Restituisce: Rappresentazione stringa del valore
      * 
@@ -70,23 +72,31 @@ structure Values = struct
      *   - Integer: conversione numerica standard
      *   - Boolean: "true" o "false"
      *   - Skip: "skip"
-     *   - Fn: "<function>" (non stampa corpo della funzione)
+     *   - Fn: se typeOpt è SOME (Arrow (t1, t2)), mostra "<fn : t1 -> t2>",
+     *         altrimenti mostra "<fn : param_type -> ...>"
      *   - Record: formato "{ field1 = val1, field2 = val2, ... }"
      *   - Altro: "<value>" (fallback generico)
      *)
-    fun value_to_string (Syntax.Integer n) = Int.toString n
-        | value_to_string (Syntax.Boolean b) = if b then "true" else "false"
-        | value_to_string Syntax.Skip = "skip"
-        | value_to_string (Syntax.Fn _) = "<function>"
-        | value_to_string (Syntax.Record fields) =
+    fun value_to_string_typed typeOpt (Syntax.Integer n) = Int.toString n
+        | value_to_string_typed typeOpt (Syntax.Boolean b) = if b then "true" else "false"
+        | value_to_string_typed typeOpt Syntax.Skip = "skip"
+        | value_to_string_typed typeOpt (Syntax.Fn (x, t, _)) = 
+            (case typeOpt of
+                SOME (Types.Arrow (t1, t2)) => "<fn : " ^ PrintType.printtype t1 ^ " -> " ^ PrintType.printtype t2 ^ ">"
+                | _ => "<fn : " ^ PrintType.printtype t ^ " -> ...>")
+        | value_to_string_typed typeOpt (Syntax.Record fields) =
             let
                 fun fld_to_str [] = ""
-                    | fld_to_str ((l,v)::[]) = l ^ " = " ^ (value_to_string v)
-                    | fld_to_str ((l,v)::rest) = l ^ " = " ^ (value_to_string v) ^ ", " ^ fld_to_str rest
+                    | fld_to_str ((l,v)::[]) = l ^ " = " ^ (value_to_string_typed NONE v)
+                    | fld_to_str ((l,v)::rest) = l ^ " = " ^ (value_to_string_typed NONE v) ^ ", " ^ fld_to_str rest
             in
                 "{ " ^ fld_to_str fields ^ " }"
             end
-        | value_to_string _ = "<value>"
+        | value_to_string_typed typeOpt (Syntax.Loc l) = l
+        | value_to_string_typed typeOpt _ = "<value>"
+
+    (* Versione senza tipo (per stampare valori non funzioni) *)
+    fun value_to_string v = value_to_string_typed NONE v
 
     (* Estrae il tipo runtime di un valore
      * 
@@ -103,6 +113,7 @@ structure Values = struct
      *   - Skip -> SOME Types.unit
      *   - Fn (_, t, _) -> SOME t (tipo del parametro annotato)
      *   - Record fields -> SOME RecordType con tipi dei campi
+     *   - Loc -> NONE (tipo non determinabile senza ambiente)
      *   - Altro -> NONE (tipo non determinabile)
      * 
      * Utilizzo:
@@ -133,5 +144,6 @@ structure Values = struct
                     SOME ts => SOME (Types.RecordType ts)
                     | NONE => NONE)
             end
+        | arg_type_of_value (Syntax.Loc _) = NONE
         | arg_type_of_value _ = NONE
 end;

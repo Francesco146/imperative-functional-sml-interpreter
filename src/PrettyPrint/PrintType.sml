@@ -56,6 +56,7 @@ structure PrintType = struct
             in
                 "{ " ^ fld_to_str fields ^ " }"
             end
+        | type_name (Types.Ref t) = "ref " ^ (type_name t)
 
     (* Helper: converti un type_L1 in una stringa leggibile *)
     fun type_to_string Types.int = "int"
@@ -70,6 +71,7 @@ structure PrintType = struct
             in
                 "{ " ^ fld_str fields ^ " }"
             end
+        | type_to_string (Types.Ref t) = "ref " ^ (type_to_string t)
 
     (* Alias per printtype *)
     fun printtype Types.int = "int"
@@ -84,5 +86,6 @@ structure PrintType = struct
             in
                 "{ " ^ fld_print fields ^ " }"
             end
+        | printtype (Types.Ref t) = "ref " ^ (printtype t)
 
 end;

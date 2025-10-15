@@ -69,8 +69,10 @@ structure PrintExpr = struct
     |   printexp(Syntax.Op(e1, opr, e2)) = "(" ^ (printexp e1) ^ (printop opr) ^ (printexp e2) ^ ")"
     |   printexp(Syntax.Not e) = "(not " ^ (printexp e) ^ ")"
     |   printexp(Syntax.If(e1, e2, e3)) = "if " ^ (printexp e1) ^ " then " ^ (printexp e2) ^ " else " ^ (printexp e3)
-    |   printexp(Syntax.Deref l) = "!" ^ l
-    |   printexp(Syntax.Assign(l, e)) = l ^ " := " ^ (printexp e)
+    |   printexp(Syntax.Deref e) = "!" ^ (printexp e)
+    |   printexp(Syntax.Loc l) = l
+    |   printexp(Syntax.Ref e) = "ref " ^ (printexp e)
+    |   printexp(Syntax.Assign (e1,e2)) = (printexp e1) ^ " := " ^ (printexp e2)
     |   printexp(Syntax.Skip) = "skip"
     |   printexp(Syntax.Seq(e1, e2)) = (printexp(e1) ^ "; " ^ (printexp e2))
     |   printexp(Syntax.While(e1, e2)) = "while " ^ (printexp e1) ^ " do " ^ (printexp e2)
