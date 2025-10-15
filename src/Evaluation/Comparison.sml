@@ -65,13 +65,29 @@ structure Comparison = struct
                     (r, st) => (SOME (r, st), NONE)
                 ) handle Fail msg => (NONE, SOME msg)
 
+            (* Helper per creare funzione lookup tipo dallo store *)
+            fun makeLookupType st =
+                let
+                    val locGamma = List.mapPartial 
+                        (fn (l, v) => 
+                            case TypeChecker.infertype' [] [] v of
+                                SOME t => SOME (l, Types.Ref t)
+                                | NONE => NONE
+                        ) st
+                in
+                    fn loc => 
+                        (case Store.lookup (locGamma, loc) of
+                            SOME (Types.Ref t) => SOME t
+                            | _ => NONE)
+                end
+
             (* Costruisci stringhe di output basate sugli outcome catturati *)
             val smallResult = (case smallValOpt of
-                    SOME (r, st) => "Small-step: " ^ PrintExpr.printexp(r) ^ " con store " ^ PrintStore.printstore(st)
+                    SOME (r, st) => "Small-step: " ^ PrintExpr.printexp(r) ^ " con store " ^ PrintStore.printstore_typed (SOME (makeLookupType st)) st
                 | NONE => "Small-step: (errore)")
 
             val bigResult = (case bigValOpt of
-                    SOME (r, st) => "Big-step: " ^ PrintExpr.printexp(r) ^ " con store " ^ PrintStore.printstore(st)
+                    SOME (r, st) => "Big-step: " ^ PrintExpr.printexp(r) ^ " con store " ^ PrintStore.printstore_typed (SOME (makeLookupType st)) st
                 | NONE => "Big-step: (errore)")
 
             (* Determina se i risultati coincidono: due successi con stesso valore+store, oppure
