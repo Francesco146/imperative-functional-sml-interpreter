@@ -2,9 +2,9 @@
 val _ = (
     use "Interactive.sml"
     handle Fail msg =>
-        (print ("Fail non catturato: " ^ msg ^ "\n"); quit ())
+        (print ("\nFail non catturato: " ^ msg ^ "\n"); quit ())
     | e =>
-        (print ("Eccezione non catturata: " ^ exnName e ^ "\n"); quit ())
+        (print ("\nEccezione non catturata: " ^ exnName e ^ "\n"); quit ())
 );
 
 (* Termina l'interprete *)
