@@ -57,32 +57,35 @@ structure BigStepCBV = struct
      * FUNZIONE DI VALUTAZIONE PRINCIPALE
      * ========================================================================= *)
     
-    (* Valutatore big-step call-by-value
+    (* Valutatore big-step call-by-value con protezione divergenza
      * 
      * Scopo: Valutare espressioni direttamente a valori secondo semantica CBV
+     *        con controllo della profondità di ricorsione per evitare divergenza
      * 
      * Tipo: expr * store -> expr * store
      * 
      * Parametri:
      *   - (exp, s): Espressione da valutare e store iniziale
      * Restituisce: (valore, store finale)
-     * Solleva: Fail se errore runtime (tipo, variabile non definita, ecc.)
+     * Solleva: Fail se errore runtime o timeout divergenza
      * 
      * Comportamento:
      *   Pattern matching esaustivo su tutti i costrutti.
      *   Per ogni costrutto:
-     *   1. Valuta ricorsivamente le sottoespressioni (se necessario)
-     *   2. Applica la regola semantica appropriata
-     *   3. Restituisce valore e store aggiornato
+     *   1. Controlla limite iterazioni (protezione divergenza)
+     *   2. Valuta ricorsivamente le sottoespressioni (se necessario)
+     *   3. Applica la regola semantica appropriata
+     *   4. Restituisce valore e store aggiornato
      * 
      * Nota:
-     *   Definita come funzione locale eval' dentro val eval per permettere
-     *   ricorsione mutua elegante. La closure cattura il binding ricorsivo.
+     *   Definita come funzione locale eval' dentro val eval_with_guard.
+     *   Il contatore depth viene decrementato ad ogni chiamata ricorsiva.
      *)
     val eval =
         let
-            fun eval' (exp, s) =
-            case exp of
+            fun eval' (depth, exp, s) = 
+            let val _ = DivergenceGuard.check_iteration_limit (depth, "BigStepCBV", DivergenceGuard.get_bigstep_cbv_max (), exp)
+            in case exp of
                 (* Riduzione Integer (valore numerico)
                  *
                  * Scopo: Trattare i numeri interi come valori in forma normale
@@ -128,7 +131,7 @@ structure BigStepCBV = struct
                  *)
                 | Syntax.Not e =>
                     let
-                        val (v, s1) = eval' (e, s)
+                        val (v, s1) = eval' (depth-1, e, s)
                     in
                         (Operators.apply_not v, s1)
                     end
@@ -143,8 +146,8 @@ structure BigStepCBV = struct
                  *)
                 | Syntax.Op (e1, opr, e2) =>
                     let
-                        val (v1, s1) = eval' (e1, s)
-                        val (v2, s2) = eval' (e2, s1)
+                        val (v1, s1) = eval' (depth-1, e1, s)
+                        val (v2, s2) = eval' (depth-1, e2, s1)
                     in
                         (Operators.apply_operator (v1, opr, v2), s2)
                     end
@@ -165,11 +168,11 @@ structure BigStepCBV = struct
                  *)
                 | Syntax.If (e1, e2, e3) =>
                     let
-                        val (v1, s1) = eval' (e1, s)
+                        val (v1, s1) = eval' (depth-1, e1, s)
                     in
                         case v1 of
-                            Syntax.Boolean true => eval' (e2, s1)
-                            | Syntax.Boolean false => eval' (e3, s1)
+                            Syntax.Boolean true => eval' (depth-1, e2, s1)
+                            | Syntax.Boolean false => eval' (depth-1, e3, s1)
                             | _ => raise Fail ("La condizione dell'if deve essere booleana, valore: " ^ PrintExpr.printexp v1)
                     end
                 (* Riduzione Deref (lettura locazione)
@@ -207,7 +210,7 @@ structure BigStepCBV = struct
                  *)
                 | Syntax.Assign (l, e) =>
                     let
-                        val (v, s1) = eval' (e, s)
+                        val (v, s1) = eval' (depth-1, e, s)
                     in
                     case v of
                         Syntax.Integer n =>
@@ -231,9 +234,9 @@ structure BigStepCBV = struct
                  *)
                 | Syntax.Seq (e1, e2) =>
                     let
-                        val (v1, s1) = eval' (e1, s)
+                        val (v1, s1) = eval' (depth-1, e1, s)
                     in
-                        eval' (e2, s1)
+                        eval' (depth-1, e2, s1)
                     end
                 (* Riduzione While (ciclo)
                  *
@@ -253,14 +256,14 @@ structure BigStepCBV = struct
                  *)
                 | Syntax.While (e1, e2) =>
                     let
-                        val (v1, s1) = eval' (e1, s)
+                        val (v1, s1) = eval' (depth-1, e1, s)
                     in
                         case v1 of
                             Syntax.Boolean true =>
                                 let
-                                    val (_, s2) = eval' (e2, s1)
+                                    val (_, s2) = eval' (depth-1, e2, s1)
                                 in
-                                    eval' (Syntax.While (e1, e2), s2)
+                                    eval' (depth-1, Syntax.While (e1, e2), s2)
                                 end
                             | Syntax.Boolean false => (Syntax.Skip, s1)
                             | _ => raise Fail ("La condizione del while deve essere booleana, valore: " ^ PrintExpr.printexp v1)
@@ -274,7 +277,7 @@ structure BigStepCBV = struct
                  *   - Utile per modellare comportamenti non deterministici nelle simulazioni.
                  *)
                 | Syntax.Choice (e1, e2) =>
-                    if RandomUtil.rand() < 0.5 then eval' (e1, s) else eval' (e2, s)
+                    if RandomUtil.rand() < 0.5 then eval' (depth-1, e1, s) else eval' (depth-1, e2, s)
                 (* Riduzione Parallel (approssimazione sequenziale)
                  *
                  * Scopo: Fornire un'interpretazione semplice della concorrenza
@@ -292,8 +295,8 @@ structure BigStepCBV = struct
                  *)
                 | Syntax.Parallel (e1, e2) =>
                     let
-                        val (v1, s1) = eval' (e1, s)
-                        val (v2, s2) = eval' (e2, s1)
+                        val (v1, s1) = eval' (depth-1, e1, s)
+                        val (v2, s2) = eval' (depth-1, e2, s1)
                     in
                         (Syntax.Skip, s2)
                     end
@@ -308,7 +311,10 @@ structure BigStepCBV = struct
                  *   - Qui si effettua il dispatch al modulo dedicato passando il
                  *     valutatore locale per preservare lo threading dello store.
                  *)
-                | Syntax.Await (e1, e2) => SharedEvaluationCore.eval_await (e1, e2, s, eval')
+                | Syntax.Await (e1, e2) => 
+                    (* Wrapper per eval' che nasconde il parametro depth *)
+                    let fun eval_wrapper (e, st) = eval' (depth-1, e, st)
+                    in SharedEvaluationCore.eval_await (e1, e2, s, eval_wrapper) end
                 (* Variabili libere: errore (ambiente chiuso)
                  * 
                  * Nota: Il valutatore assume ambiente chiuso (closed terms).
@@ -344,15 +350,15 @@ structure BigStepCBV = struct
                  *)
                 | Syntax.App (e1, e2) =>
                     let
-                        val (v1, s1) = eval' (e1, s)
+                        val (v1, s1) = eval' (depth-1, e1, s)
                     in
                         case v1 of
                             Syntax.Fn (x, t, body) =>
                                 let
-                                    val (v2, s2) = eval' (e2, s1)
+                                    val (v2, s2) = eval' (depth-1, e2, s1)
                                 in (
                                     case Casts.check_and_apply_fn_value (Syntax.Fn (x, t, body), v2, s2) of
-                                        SOME (e', s') => eval' (e', s')
+                                        SOME (e', s') => eval' (depth-1, e', s')
                                         | NONE => raise Fail "Errore interno nell'applicazione"
                                 )
                                 end
@@ -372,10 +378,10 @@ structure BigStepCBV = struct
                  *)
                 | Syntax.AppCBN (e1, e2) =>
                     let
-                        val (v1, s1) = eval' (e1, s)
+                        val (v1, s1) = eval' (depth-1, e1, s)
                     in
                         case v1 of
-                            Syntax.Fn (x, t, body) => eval' (Substitution.subst e2 x body, s1)
+                            Syntax.Fn (x, t, body) => eval' (depth-1, Substitution.subst e2 x body, s1)
                             | _ => raise Fail ("Applicazione CBN non su funzione (big-step CBV evaluator): " ^ PrintExpr.printexp v1)
                     end
                 (* Riduzione Record (valutazione campi)
@@ -388,7 +394,9 @@ structure BigStepCBV = struct
                  *     e ritorna il record valore insieme allo store aggiornato.
                  *)
                 | Syntax.Record fields =>
-                    Records.eval_fields eval' fields s
+                    (* Wrapper per eval' che nasconde il parametro depth *)
+                    let fun eval_wrapper (e, st) = eval' (depth-1, e, st)
+                    in Records.eval_fields eval_wrapper fields s end
                 (* Riduzione Proj (proiezione campo)
                  *
                  * Scopo: Estrarre un campo etichettato da un record valutato.
@@ -401,7 +409,7 @@ structure BigStepCBV = struct
                  *)
                 | Syntax.Proj (lab, e) =>
                     let
-                        val (v, s') = eval' (e, s)
+                        val (v, s') = eval' (depth-1, e, s)
                     in
                         case v of
                             Syntax.Record fields => (Records.lookup_field lab fields, s')
@@ -425,9 +433,9 @@ structure BigStepCBV = struct
                  *)
                 | Syntax.Let (x, t, e1, e2) =>
                     let
-                        val (v1, s1) = eval' (e1, s)
+                        val (v1, s1) = eval' (depth-1, e1, s)
                     in
-                        let val vcast = Casts.value_cast_to_type (t, v1) in eval' (Substitution.subst vcast x e2, s1) end
+                        let val vcast = Casts.value_cast_to_type (t, v1) in eval' (depth-1, Substitution.subst vcast x e2, s1) end
                     end
                 (* Riduzione LetCBN (let binding Call-by-Name incontrato in CBV)
                  *
@@ -451,7 +459,7 @@ structure BigStepCBV = struct
                  *)
                 | Syntax.Cast (t, e) =>
                     let
-                        val (v, s1) = eval' (e, s)
+                        val (v, s1) = eval' (depth-1, e, s)
                     in (
                         (Casts.value_cast_to_type (t, v), s1)
                         handle Fail msg => raise Fail msg
@@ -476,7 +484,7 @@ structure BigStepCBV = struct
                  *)
                 | Syntax.Fix e =>
                     let
-                        val (ve, s1) = eval' (e, s)
+                        val (ve, s1) = eval' (depth-1, e, s)
                     in
                         (case ve of
                             Syntax.Fn (_, Types.Arrow (argT, resT), body) =>
@@ -484,7 +492,7 @@ structure BigStepCBV = struct
                                     val param_type = Fixpoint.extract_wrapper_param_type body argT
                                     val wrapper = Fixpoint.create_fixpoint_wrapper (Syntax.Fix e) param_type
                                 in
-                                    eval' (Syntax.App (ve, wrapper), s1)
+                                    eval' (depth-1, Syntax.App (ve, wrapper), s1)
                                 end
                             | _ => raise Fail ("Runtime: il fix si aspetta un valore funzione, ottenuto: " ^ PrintExpr.printexp ve)
                         )
@@ -499,7 +507,7 @@ structure BigStepCBV = struct
                  *)
                 | Syntax.FixV e =>
                     let
-                        val (ve, s1) = eval' (e, s)
+                        val (ve, s1) = eval' (depth-1, e, s)
                     in
                         (case ve of
                             Syntax.Fn (_, Types.Arrow (argT, resT), body) =>
@@ -507,7 +515,7 @@ structure BigStepCBV = struct
                                     val param_type = Fixpoint.extract_wrapper_param_type body argT
                                     val wrapper = Fixpoint.create_fixpoint_wrapper (Syntax.FixV e) param_type
                                 in
-                                    eval' (Syntax.App (ve, wrapper), s1)
+                                    eval' (depth-1, Syntax.App (ve, wrapper), s1)
                                 end
                             | _ => raise Fail ("Runtime: fixv si aspetta un valore funzione, ottenuto: " ^ PrintExpr.printexp ve)
                         )
@@ -517,15 +525,17 @@ structure BigStepCBV = struct
                  * rec f.body = fix body
                  *)
                 | Syntax.Rec (f, b) =>
-                    eval' (Syntax.Fix b, s)
+                    eval' (depth-1, Syntax.Fix b, s)
                 
                 (* Zucchero sintattico: RecV espande a FixV
                  * rec_v f.body = fixv body
                  *)
                 | Syntax.RecV (f, b) =>
-                    eval' (Syntax.FixV b, s)
+                    eval' (depth-1, Syntax.FixV b, s)
+            end
         in
-            eval'
+            (* Wrapper che inizializza il contatore depth *)
+            fn (exp, s) => eval' (DivergenceGuard.get_bigstep_cbv_max (), exp, s)
         end
 
 end;

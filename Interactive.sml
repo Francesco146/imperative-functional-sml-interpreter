@@ -23,11 +23,17 @@ open Fresh;
 use "src/Utils/ListOps.sml";
 open ListOps;
 
-(* Layer 3: PrettyPrint - Stampa tipi ed espressioni *)
+(* Layer 2b: PrettyPrint - Stampa tipi ed espressioni *)
 use "src/PrettyPrint/PrintType.sml";
 open PrintType;
 use "src/PrettyPrint/PrintExpr.sml";
 open PrintExpr;
+
+(* Layer 2c: DivergenceGuard - Protezione divergenza *)
+use "src/Utils/DivergenceGuard.sml";
+open DivergenceGuard;
+
+(* Layer 3: PrettyPrint - Stampa store *)
 use "src/PrettyPrint/PrintStore.sml";
 open PrintStore;
 

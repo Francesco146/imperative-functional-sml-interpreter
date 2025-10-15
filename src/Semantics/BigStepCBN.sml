@@ -88,8 +88,9 @@ structure BigStepCBN = struct
      *   La valutazione avviene solo quando il valore è necessario.
      *)
     val eval_cbn =
-        let fun eval'_cbn (exp, s) =
-            case exp of
+        let fun eval'_cbn (depth, exp, s) = 
+            let val _ = DivergenceGuard.check_iteration_limit (depth, "BigStepCBN", DivergenceGuard.get_bigstep_cbn_max (), exp)
+            in case exp of
                 (* Riduzione Integer (valore intero)
                  *
                  * Scopo: Riconoscere i numeri interi come valori finali nella semantica
@@ -118,7 +119,7 @@ structure BigStepCBN = struct
                  *)
                 | Syntax.Not e =>
                     let
-                        val (v, s1) = eval'_cbn (e, s)
+                        val (v, s1) = eval'_cbn (depth-1, e, s)
                     in
                         (Operators.apply_not v, s1)
                     end
@@ -130,8 +131,8 @@ structure BigStepCBN = struct
                  *)
                 | Syntax.Op (e1, opr, e2) =>
                     let
-                        val (v1, s1) = eval'_cbn (e1, s)
-                        val (v2, s2) = eval'_cbn (e2, s1)
+                        val (v1, s1) = eval'_cbn (depth-1, e1, s)
+                        val (v2, s2) = eval'_cbn (depth-1, e2, s1)
                     in
                         (Operators.apply_operator (v1, opr, v2), s2)
                     end
@@ -142,10 +143,10 @@ structure BigStepCBN = struct
                  * semantica complessiva è CBN per gli argomenti e le sostituzioni.
                  *)
                 | Syntax.If (e1, e2, e3) =>
-                    let val (v1, s1) = eval'_cbn (e1, s)
+                    let val (v1, s1) = eval'_cbn (depth-1, e1, s)
                     in case v1 of
-                        Syntax.Boolean true => eval'_cbn (e2, s1)
-                        | Syntax.Boolean false => eval'_cbn (e3, s1)
+                        Syntax.Boolean true => eval'_cbn (depth-1, e2, s1)
+                        | Syntax.Boolean false => eval'_cbn (depth-1, e3, s1)
                         | _ => raise Fail ("La condizione dell'if deve essere booleana, valore: " ^ PrintExpr.printexp v1)
                     end
                 (* Riduzione Deref (lettura store)
@@ -161,7 +162,7 @@ structure BigStepCBN = struct
                  * se è un intero. Restituisce Skip e lo store aggiornato.
                  *)
                 | Syntax.Assign (l, e) =>
-                    let val (v, s1) = eval'_cbn (e, s)
+                    let val (v, s1) = eval'_cbn (depth-1, e, s)
                     in case v of
                         Syntax.Integer n => (case Store.update (s1, (l, n)) of SOME s' => (Syntax.Skip, s') | NONE => raise Fail ("Impossibile aggiornare la locazione: " ^ l))
                         | _ => raise Fail "Solo valori interi possono essere assegnati"
@@ -170,33 +171,36 @@ structure BigStepCBN = struct
                  *
                  * Scopo: Eseguire e1 poi e2, threading lo store.
                  *)
-                | Syntax.Seq (e1, e2) => let val (_, s1) = eval'_cbn (e1, s) in eval'_cbn (e2, s1) end
+                | Syntax.Seq (e1, e2) => let val (_, s1) = eval'_cbn (depth-1, e1, s) in eval'_cbn (depth-1, e2, s1) end
 
                 (* Riduzione While (ciclo)
                  *
                  * Scopo: Valutare la condizione e, se true, eseguire il corpo e ricorrere.
                  *)
-                | Syntax.While (e1, e2) => let val (v1, s1) = eval'_cbn (e1, s) in case v1 of Syntax.Boolean true => let val (_, s2) = eval'_cbn (e2, s1) in eval'_cbn (Syntax.While(e1,e2), s2) end | Syntax.Boolean false => (Syntax.Skip, s1) | _ => raise Fail "La condizione del while deve essere booleana" end
+                | Syntax.While (e1, e2) => let val (v1, s1) = eval'_cbn (depth-1, e1, s) in case v1 of Syntax.Boolean true => let val (_, s2) = eval'_cbn (depth-1, e2, s1) in eval'_cbn (depth-1, Syntax.While(e1,e2), s2) end | Syntax.Boolean false => (Syntax.Skip, s1) | _ => raise Fail "La condizione del while deve essere booleana" end
 
                 (* Riduzione Choice (scelta casuale)
                  *
                  * Scopo: Scegliere un ramo in modo pseudo-casuale e valutarlo.
                  *)
-                | Syntax.Choice (e1, e2) => if RandomUtil.rand() < 0.5 then eval'_cbn (e1, s) else eval'_cbn (e2, s)
+                | Syntax.Choice (e1, e2) => if RandomUtil.rand() < 0.5 then eval'_cbn (depth-1, e1, s) else eval'_cbn (depth-1, e2, s)
 
                 (* Riduzione Parallel (approssimazione sequenziale della concorrenza)
                  *
                  * Scopo: Fornire una semantica deterministica che rappresenta
                  * una possibile schedulazione (qui prima e1 poi e2).
                  *)
-                | Syntax.Parallel (e1, e2) => let val (_, s1) = eval'_cbn (e1, s) val (_, s2) = eval'_cbn (e2, s1) in (Syntax.Skip, s2) end
+                | Syntax.Parallel (e1, e2) => let val (_, s1) = eval'_cbn (depth-1, e1, s) val (_, s2) = eval'_cbn (depth-1, e2, s1) in (Syntax.Skip, s2) end
 
                 (* Riduzione Await (delegata)
                  *
                  * Scopo: Delegare la logica atomica di await a SharedEvaluationCore
                  * passando il valutatore locale per preservare lo store.
                  *)
-                | Syntax.Await (e1, e2) => SharedEvaluationCore.eval_await (e1, e2, s, eval'_cbn)
+                | Syntax.Await (e1, e2) => 
+                    (* Wrapper per eval'_cbn che nasconde il parametro depth *)
+                    let fun eval_wrapper (e, st) = eval'_cbn (depth-1, e, st)
+                    in SharedEvaluationCore.eval_await (e1, e2, s, eval_wrapper) end
 
                 (* Riduzione Var (variabile libera)
                  *
@@ -236,10 +240,10 @@ structure BigStepCBN = struct
                  *   CBV: diverge (loop valutato prima)
                  *)
                 | Syntax.App (e1, e2) =>
-                    let val (v1, s1) = eval'_cbn (e1, s)
+                    let val (v1, s1) = eval'_cbn (depth-1, e1, s)
                     in case v1 of
                         Syntax.Fn (x, t, body) =>
-                        eval'_cbn (Substitution.subst e2 x body, s1)
+                        eval'_cbn (depth-1, Substitution.subst e2 x body, s1)
                         | _ => raise Fail ("Applicazione non su funzione: " ^ PrintExpr.printexp v1)
                     end
                 
@@ -249,9 +253,9 @@ structure BigStepCBN = struct
                  * dichiarate esplicitamente CBN; semanticamente equivalente ad App qui.
                  *)
                 | Syntax.AppCBN (e1, e2) =>
-                    let val (v1, s1) = eval'_cbn (e1, s)
+                    let val (v1, s1) = eval'_cbn (depth-1, e1, s)
                     in case v1 of
-                        Syntax.Fn (x, t, body) => eval'_cbn (Substitution.subst e2 x body, s1)
+                        Syntax.Fn (x, t, body) => eval'_cbn (depth-1, Substitution.subst e2 x body, s1)
                         | _ => raise Fail ("Applicazione CBN non su funzione: " ^ PrintExpr.printexp v1)
                     end
                 (* Riduzione Record (valutazione campi)
@@ -260,13 +264,15 @@ structure BigStepCBN = struct
                  * delegando al modulo Records la logica di valutazione dei campi.
                  *)
                 | Syntax.Record fields => 
-                    Records.eval_fields eval'_cbn fields s
+                    (* Wrapper per eval'_cbn che nasconde il parametro depth *)
+                    let fun eval_wrapper (e, st) = eval'_cbn (depth-1, e, st)
+                    in Records.eval_fields eval_wrapper fields s end
                 (* Riduzione Proj (proiezione campo)
                  *
                  * Scopo: Estrarre il valore del campo lab da un record valutato.
                  *)
                 | Syntax.Proj (lab, e) => 
-                    let val (v, s') = eval'_cbn (e, s) 
+                    let val (v, s') = eval'_cbn (depth-1, e, s) 
                     in 
                         case v of 
                             Syntax.Record fields => (Records.lookup_field lab fields, s')
@@ -278,8 +284,8 @@ structure BigStepCBN = struct
                  * Let valuta il binding anche in CBN in questa implementazione.
                  *)
                 | Syntax.Let (x, t, e1, e2) => 
-                    let val (v1, s1) = eval'_cbn (e1, s) 
-                    in eval'_cbn (Substitution.subst v1 x e2, s1) end
+                    let val (v1, s1) = eval'_cbn (depth-1, e1, s) 
+                    in eval'_cbn (depth-1, Substitution.subst v1 x e2, s1) end
                 
                 (* LetCBN: Let puro call-by-name
                  * 
@@ -290,7 +296,7 @@ structure BigStepCBN = struct
                  * Comportamento identico ad applicazione CBN.
                  *)
                 | Syntax.LetCBN (x, t, e1, e2) => 
-                    eval'_cbn (Substitution.subst e1 x e2, s)
+                    eval'_cbn (depth-1, Substitution.subst e1 x e2, s)
                 
                 (* Fixpoint call-by-name (lazy unfolding)
                  * 
@@ -306,31 +312,35 @@ structure BigStepCBN = struct
                  *   - CBV: richiede wrapper per evitare loop infinito immediato
                  *)
                 | Syntax.Fix e =>
-                    eval'_cbn (Syntax.App (e, Syntax.Fix e), s)
+                    eval'_cbn (depth-1, Syntax.App (e, Syntax.Fix e), s)
                 
                 (* Rec: zucchero sintattico per Fix *)
                 | Syntax.Rec (f, b) =>
-                    eval'_cbn (Syntax.Fix b, s)
+                    eval'_cbn (depth-1, Syntax.Fix b, s)
                 
                 (* Riduzione FixV (variante del fix)
                  *
                  * Scopo: Trattato come Fix in CBN; distinzione principale è per CBV.
                  *)
                 | Syntax.FixV e =>
-                    eval'_cbn (Syntax.App (e, Syntax.FixV e), s)
+                    eval'_cbn (depth-1, Syntax.App (e, Syntax.FixV e), s)
                 
                 (* RecV: zucchero sintattico per FixV *)
                 | Syntax.RecV (f, b) =>
-                    eval'_cbn (Syntax.FixV b, s)
+                    eval'_cbn (depth-1, Syntax.FixV b, s)
                 (* Riduzione Cast (conversione di tipo runtime)
                  *
                  * Scopo: Valutare l'espressione interna e applicare la conversione di tipo
                  * sul valore risultante. Se la conversione fallisce viene rilanciata Fail.
                  *)
                 | Syntax.Cast (t, e) =>
-                    let val (v, s1) = eval'_cbn (e, s) in
+                    let val (v, s1) = eval'_cbn (depth-1, e, s) in
                         (Casts.value_cast_to_type (t, v), s1)
                         handle Fail msg => raise Fail msg
                     end
-        in eval'_cbn end
+            end
+        in 
+            (* Wrapper che inizializza il contatore depth *)
+            fn (exp, s) => eval'_cbn (DivergenceGuard.get_bigstep_cbn_max (), exp, s)
+        end
 end;

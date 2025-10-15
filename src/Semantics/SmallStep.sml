@@ -395,136 +395,64 @@ structure SmallStep = struct
                     | _ => NONE
             )
             end
-        (* Riduzione Parallel (interleaving di processi)
-         *
-         * Semantica: Interleaving non-deterministico di due processi
-         *
-         * Regole (informali):
-         *   - Se un processo è Skip: continua solo con l'altro
-         *   - Se entrambi possono ridursi: scegli non-deterministicamente uno dei due
-         *   - Se solo uno può ridursi: esegui quello
-         *   - Se nessuno può ridursi: deadlock (NONE)
-         *
-         * Comportamento:
-         *   1. Controlla se uno dei processi è Skip e favoriscilo per completare
-         *   2. Altrimenti, prova a ridurre entrambi e scegli (casualmente) quale avanzare
-         *   3. Mantieni store coerente col processo che ha fatto il passo
-         *
-         * Nota didattica:
-         *   Questo modello rappresenta concorrenza tramite scheduling a passi singoli
-         *   (interleaving). Non è un modello preemptive reale ma permette studiare
-         *   proprietà di mutua esclusione e deadlock.
-         *)
-        | reduce (Syntax.Parallel(e1, e2), s) = (
-            case e1 of
-                Syntax.Skip => SOME(e2, s)
-                | _ => (
-                    case e2 of
-                        Syntax.Skip => SOME(e1, s)
-                        | _ => case(reduce(e1, s), reduce(e2, s)) of
-                                    (SOME(e1', s1'), SOME(e2', s2')) =>
-                                        if RandomUtil.rand() < 0.5 then SOME(Syntax.Parallel(e1', e2), s1')
-                                        else SOME(Syntax.Parallel(e1, e2'), s2')
-                                    |(SOME(e1', s1'), NONE) => SOME(Syntax.Parallel(e1', e2), s1')
-                                    |(NONE, SOME(e2', s2')) => SOME(Syntax.Parallel(e1, e2'), s2')
-                                    |(NONE, NONE) => NONE
+        (* Riduzione Var (variabile libera)
+        *
+        * Semantica: Le variabili libere non si riducono autonomamente.
+        *
+        * Comportamento:
+        *   - NONE: indica che la variabile è rimasta non risolta.
+        *   - In un programma ben formato (closed terms) non dovrebbero apparire
+        *     Var durante la valutazione; la loro presenza segnala un errore di
+        *     sostituzione o un termine non chiuso.
+        *)
+        | reduce (Syntax.Var x, s) = NONE
+
+        (* Riduzione Fn (lambda / closure)
+        *
+        * Semantica: Le funzioni (fn x:T => e) sono valori in forma normale.
+        *
+        * Comportamento:
+        *   - NONE: la lambda non si riduce ulteriormente finché non viene applicata
+        *   - Rappresenta una closure lessicale (il corpo non viene valutato ora)
+        *)
+        | reduce (Syntax.Fn (x, t, e), s) = NONE
+
+        (* Riduzione Cast (conversione di tipo runtime)
+        *
+        * Scopo: Applicare cast di runtime sui valori quando necessario e
+        *        ridurre il sotto-argomento se non è ancora un valore.
+        *
+        * Panoramica:
+        *   - I cast sono controlli/trasformazioni che cercano di adattare un
+        *     valore ad un tipo atteso secondo le regole del modulo Casts.
+        *   - Se l'argomento non è un valore, si riduce per congruenza.
+        *   - Se l'argomento è valore, si chiama
+        *     Casts.value_cast_to_type per effettuare la conversione o sollevare
+        *     eccezione in caso di incompatibilità.
+        *
+        * Regole:
+        *   - (cast T v, σ) → (v', σ)   se v è valore e v' = cast_T(v)
+        *   - (cast T e, σ) → (cast T e', σ')  se (e, σ) → (e', σ')
+        *
+        * Comportamento:
+        *   1. Se 'e' è un valore (Values.is_value) -> applica Casts.value_cast_to_type
+        *      e restituisci il valore convertito mantenendo lo store.
+        *   2. Se 'e' non è valore -> riduci e per congruenza e costruisci
+        *      nuovamente l'espressione cast con il sotto-argomento ridotto.
+        *
+        * Solleva: Fail quando la conversione non è possibile o viene segnalata
+        *         da Casts.value_cast_to_type.
+        *)
+        | reduce (Syntax.Cast (t, e), s) = (
+                if Values.is_value e then (
+                    SOME (Casts.value_cast_to_type (t, e), s)
+                    handle Fail msg => raise Fail msg
+                ) else (
+                    case reduce (e, s) of
+                        SOME (e', s') => SOME (Syntax.Cast (t, e'), s')
+                    | NONE => NONE
                 )
-        )
-        (* Riduzione Await (sezione critica con atomicità)
-         *
-         * Semantica: Await e1 protect e2 end valuta e2 atomically quando e1 è true
-         *
-         * Regole operative:
-         *   - Valuta ripetutamente e1 fino a ottenere un booleano
-         *   - Se true: valuta completamente e2 in modo atomic (fino a Skip)
-         *   - Se false: rimane in busy-waiting (ritorna SAME Await per riprovare)
-         *
-         * Comportamento:
-         *   1. evaluate: helper che riduce un'espressione fino alla forma normale
-         *   2. Se evaluate(e1) = (Boolean true, s'): allora evaluate(e2) fino a termine;
-         *      - se e2 riduce a Skip con store s'': restituisce SOME(Skip, s'')
-         *      - altrimenti: l'await rimane bloccato (SOME Await)
-         *   3. Se evaluate(e1) = (Boolean false, _): rimane in attesa (SOME Await)
-         *   4. Altrimenti: FAIL semantic (condizione non booleana) -> NONE
-         *
-         * Nota:
-         *   L'atomicità qui è semantica: valutiamo completamente e2 prima di esporre
-         *   ulteriori passi di altri processi; questo modello evita interleaving
-         *   durante l'esecuzione del blocco protetto.
-         *)
-        | reduce(Syntax.Await(e1, e2), s) =
-            let fun evaluate(e, s) = case reduce(e, s) of
-                                        NONE => (e, s)
-                                        | SOME(e', s') => evaluate(e', s')
-            in (
-                case evaluate(e1, s) of
-                    (Syntax.Boolean true, s') => (
-                        case evaluate(e2, s') of
-                            (Syntax.Skip, s'') => SOME(Syntax.Skip, s'')
-                            | _ => SOME(Syntax.Await(e1, e2), s)
-                    )
-                    | (Syntax.Boolean false, s') => SOME(Syntax.Await(e1, e2), s)
-                    | _ => NONE
             )
-            end
-    (* Riduzione Var (variabile libera)
-     *
-     * Semantica: Le variabili libere non si riducono autonomamente.
-     *
-     * Comportamento:
-     *   - NONE: indica che la variabile è rimasta non risolta.
-     *   - In un programma ben formato (closed terms) non dovrebbero apparire
-     *     Var durante la valutazione; la loro presenza segnala un errore di
-     *     sostituzione o un termine non chiuso.
-     *)
-    | reduce (Syntax.Var x, s) = NONE
-
-    (* Riduzione Fn (lambda / closure)
-     *
-     * Semantica: Le funzioni (fn x:T => e) sono valori in forma normale.
-     *
-     * Comportamento:
-     *   - NONE: la lambda non si riduce ulteriormente finché non viene applicata
-     *   - Rappresenta una closure lessicale (il corpo non viene valutato ora)
-     *)
-    | reduce (Syntax.Fn (x, t, e), s) = NONE
-
-    (* Riduzione Cast (conversione di tipo runtime)
-     *
-     * Scopo: Applicare cast di runtime sui valori quando necessario e
-     *        ridurre il sotto-argomento se non è ancora un valore.
-     *
-     * Panoramica:
-     *   - I cast sono controlli/trasformazioni che cercano di adattare un
-     *     valore ad un tipo atteso secondo le regole del modulo Casts.
-     *   - Se l'argomento non è un valore, si riduce per congruenza.
-     *   - Se l'argomento è valore, si chiama
-     *     Casts.value_cast_to_type per effettuare la conversione o sollevare
-     *     eccezione in caso di incompatibilità.
-     *
-     * Regole:
-     *   - (cast T v, σ) → (v', σ)   se v è valore e v' = cast_T(v)
-     *   - (cast T e, σ) → (cast T e', σ')  se (e, σ) → (e', σ')
-     *
-     * Comportamento:
-     *   1. Se 'e' è un valore (Values.is_value) -> applica Casts.value_cast_to_type
-     *      e restituisci il valore convertito mantenendo lo store.
-     *   2. Se 'e' non è valore -> riduci e per congruenza e costruisci
-     *      nuovamente l'espressione cast con il sotto-argomento ridotto.
-     *
-     * Solleva: Fail quando la conversione non è possibile o viene segnalata
-     *         da Casts.value_cast_to_type.
-     *)
-    | reduce (Syntax.Cast (t, e), s) = (
-            if Values.is_value e then (
-                SOME (Casts.value_cast_to_type (t, e), s)
-                handle Fail msg => raise Fail msg
-            ) else (
-                case reduce (e, s) of
-                    SOME (e', s') => SOME (Syntax.Cast (t, e'), s')
-                | NONE => NONE
-            )
-        )
         
         (* Riduzione App (applicazione funzione Call-by-Value)
          * 
@@ -872,32 +800,6 @@ structure SmallStep = struct
     | reduce (Syntax.Rec (f, b), s) = SOME (Syntax.Fix b, s)
     | reduce (Syntax.RecV (f, b), s) = SOME (Syntax.FixV b, s)
 
-    (* =========================================================================
-     * VALUTAZIONE MULTI-STEP E CONTROLLO DIVERGENZA
-     * ========================================================================= *)
-    
-    (* Riferimento mutabile: limite massimo di iterazioni
-     * 
-     * Scopo: Protezione contro divergenza infinita (loop, fixpoint non terminanti)
-     * Default: 1000 passi di riduzione
-     * 
-     * Modificabile via set_max_iterations per:
-     *   - Testing (valori più bassi per test veloci)
-     *   - Computazioni complesse (valori più alti)
-     *   - Demo didattiche (valori bassi per mostrare timeout)
-     *)
-    val max_evaluate_iterations = ref 1000
-
-    (* Imposta limite massimo di iterazioni
-     * 
-     * Scopo: Configurazione del timeout per valutazione
-     * 
-     * Parametri:
-     *   - n: Nuovo limite di iterazioni (deve essere > 0)
-     * Restituisce: unit (modifica stato mutabile)
-     *)
-    fun set_max_iterations n = max_evaluate_iterations := n
-
     (* Valutazione iterativa con contatore decrescente
      * 
      * Scopo: Applicare reduce ripetutamente fino a raggiungere valore o timeout
@@ -918,15 +820,11 @@ structure SmallStep = struct
      *   - Caso timeout: contatore esaurito (possibile divergenza)
      *   - Caso errore: reduce solleva Fail (errore runtime)
      *)
-    fun evaluate_iter (0, e, s) = 
-        raise Fail ("Runtime: superato il numero massimo di iterazioni (" ^ 
-                    Int.toString (!max_evaluate_iterations) ^ 
-                    ") nella valutazione (possibile divergenza). Espressione sospetta: " ^ 
-                    PrintExpr.printexp e)
-        | evaluate_iter (n, e, s) = (
-            case reduce (e,s) of
-                NONE => (e,s)
-                | SOME (e', s') => evaluate_iter (n-1, e', s')
+    fun evaluate_iter (count, e, s) = (
+        DivergenceGuard.check_iteration_limit (count, "SmallStep", DivergenceGuard.get_smallstep_max (), e);
+        case reduce (e,s) of
+            NONE => (e,s)
+            | SOME (e', s') => evaluate_iter (count-1, e', s')
         )
 
     (* Valuta espressione a valore usando iterazioni small-step
@@ -950,8 +848,6 @@ structure SmallStep = struct
      * Utilizzo:
      *   Funzione pubblica usata da REPL e test per valutazione completa.
      *)
-    fun evaluate (e,s) = evaluate_iter (!max_evaluate_iterations, e, s)
+    fun evaluate (e,s) = evaluate_iter (DivergenceGuard.get_smallstep_max (), e, s)
 
-    (* Esporta setter per configurazione *)
-    val _ = set_max_iterations
 end;
