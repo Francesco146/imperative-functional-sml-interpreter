@@ -105,6 +105,13 @@ structure BigStepCBN = struct
                  *)
                 | Syntax.Boolean b => (Syntax.Boolean b, s)
 
+                (* Riduzione Loc (valore locazione)
+                 *
+                 * Scopo: Trattare le locazioni come valori.
+                 * Restituisce la locazione e lo store invariato.
+                 *)
+                | Syntax.Loc l => (Syntax.Loc l, s)
+
                 (* Riduzione Skip (comando vuoto)
                  *
                  * Scopo: Indicare il completamento di un comando imperativo.
@@ -154,18 +161,23 @@ structure BigStepCBN = struct
                  * Scopo: Ottenere il valore memorizzato in una locazione.
                  * Solleva Fail se la locazione non esiste.
                  *)
-                | Syntax.Deref l => (case Store.lookup (s, l) of SOME n => (Syntax.Integer n, s) | NONE => raise Fail ("Locazione non definita: " ^ l))
+                | Syntax.Deref e =>
+                    let val (ve, s1) = eval'_cbn (depth-1, e, s)
+                    in case ve of
+                        Syntax.Loc l => (case Store.lookup (s1, l) of SOME v => (v, s1) | NONE => raise Fail ("Locazione non definita: " ^ l))
+                        | _ => raise Fail ("Dereferenziazione su valore non-loc: " ^ PrintExpr.printexp ve)
+                    end
 
                 (* Riduzione Assign (assegnamento)
                  *
                  * Scopo: Valutare l'espressione e aggiornare lo store con il valore
                  * se è un intero. Restituisce Skip e lo store aggiornato.
                  *)
-                | Syntax.Assign (l, e) =>
-                    let val (v, s1) = eval'_cbn (depth-1, e, s)
-                    in case v of
-                        Syntax.Integer n => (case Store.update (s1, (l, n)) of SOME s' => (Syntax.Skip, s') | NONE => raise Fail ("Impossibile aggiornare la locazione: " ^ l))
-                        | _ => raise Fail "Solo valori interi possono essere assegnati"
+                | Syntax.Assign (e1, e2) =>
+                    let val (lv, s1) = eval'_cbn (depth-1, e1, s)
+                    in case lv of
+                        Syntax.Loc l => (let val (v, s2) = eval'_cbn (depth-1, e2, s1) in case Store.update (s2, (l, v)) of SOME s' => (Syntax.Skip, s') | NONE => raise Fail ("Impossibile aggiornare la locazione: " ^ l) end)
+                        | _ => raise Fail ("Assegnamento su non-loc: " ^ PrintExpr.printexp lv)
                     end
                 (* Riduzione Seq (sequenza)
                  *
@@ -338,6 +350,31 @@ structure BigStepCBN = struct
                         (Casts.value_cast_to_type (t, v), s1)
                         handle Fail msg => raise Fail msg
                     end
+                (* Valutazione Ref (allocazione in memoria) - CBN
+                 *
+                 * Semantica: in call-by-name l'argomento non viene valutato
+                 * prima della sostituzione in astratto; tuttavia, l'operatore
+                 * `ref` descrive un effetto di memoria (allocazione) che richiede
+                 * di ottenere il valore da memorizzare. In questa implementazione
+                 * CBN valutiamo `e` fino a valore prima di allocare, seguendo
+                 * una policy pragmatica coerente con le altre operazioni sullo
+                 * store:
+                 * 1. Valuta `e` (lazy nel resto del linguaggio, ma qui serve il valore)
+                 * 2. Crea una locazione fresca `l` e aggiorna lo store con `(l,v)`.
+                 * 3. Restituisce `Loc l` e il nuovo store.
+                 *
+                 * Forma di giudizio (semplificata):
+                 *   (ref e, σ) ⇓ (loc l, σ[l ↦ v])  se (e, σ) ⇓ (v, σ1)
+                 *
+                 * Nota: Questo comportamento mantiene la coerenza degli effetti di
+                 * memoria tra CBV e CBN nel runtime, evitando di conservare espressioni
+                 * non valutate dentro lo store.
+                 *)
+                | Syntax.Ref e =>
+                    let val (v, s1) = eval'_cbn (depth-1, e, s)
+                        val l = Location.fresh_loc ()
+                        val s' = (l, v) :: s1
+                    in (Syntax.Loc l, s') end
             end
         in 
             (* Wrapper che inizializza il contatore depth *)

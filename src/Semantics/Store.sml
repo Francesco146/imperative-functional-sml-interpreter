@@ -21,9 +21,9 @@
  *    - Preserva immutabilità
  *
  * Rappresentazione:
- *   Store = (string * int) list
- *   - string: nome della locazione (variabile)
- *   - int: valore memorizzato
+ *   Store = (string * Syntax.expr) list
+ *   - string: nome della locazione (identificatore della locazione)
+ *   - Syntax.expr: valore runtime memorizzato (deve essere un valore, ex: Integer, Boolean, Skip, Fn, Record, o anche Deref/locazioni se necessario)
  * ============================================================================= *)
 
 structure Store = struct
@@ -43,9 +43,9 @@ structure Store = struct
      *   - Complessità: O(n) dove n è la dimensione dello store
      *)
     fun lookup ( [], l ) = NONE
-        | lookup ( (l',n')::pairs, l) =
+        | lookup ( (l',v')::pairs, l) =
             if l = l' then
-                SOME n'
+                SOME v'
             else
                 lookup (pairs,l)
 
@@ -64,12 +64,12 @@ structure Store = struct
      *   - Quando trovata, ricostruisce store con nuovo valore
      *   - Preserva ordine originale degli elementi
      *)
-    fun update' front [] (l,n) = NONE
-        | update' front ((l',n')::pairs) (l,n) =
+    fun update' front [] (l,v) = NONE
+        | update' front ((l',v')::pairs) (l,v) =
             if l = l' then
-                SOME(front @ ((l,n)::pairs) )
+                SOME(front @ ((l,v)::pairs) )
             else
-                update' ((l',n')::front) pairs (l,n)
+                update' ((l',v')::front) pairs (l,v)
 
     (* Aggiorna una locazione nello store
      * 
@@ -89,5 +89,5 @@ structure Store = struct
      *   L'aggiornamento è funzionale, non imperativo. Lo store originale
      *   rimane immutato, viene creato un nuovo store.
      *)
-    fun update (s, (l,n)) = update' [] s (l,n)
+    fun update (s, (l,v)) = update' [] s (l,v)
 end;

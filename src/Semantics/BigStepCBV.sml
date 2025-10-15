@@ -111,6 +111,16 @@ structure BigStepCBV = struct
                  *)
                 | Syntax.Boolean b => (Syntax.Boolean b, s)
 
+                (* Riduzione Loc (valore locazione)
+                 *
+                 * Scopo: Trattare le locazioni come valori.
+                 *
+                 * Comportamento:
+                 *   - Restituisce la locazione e lo store invariato.
+                 *   - Le locazioni sono valori che possono essere passati, assegnati, etc.
+                 *)
+                | Syntax.Loc l => (Syntax.Loc l, s)
+
                 (* Riduzione Skip (comando vuoto)
                  *
                  * Scopo: Rappresentare il completamento di un comando imperativo.
@@ -184,14 +194,17 @@ structure BigStepCBV = struct
                  *
                  * Comportamento:
                  *   - Esegue lookup nella struttura di memoria.
-                 *   - Restituisce il valore intero e lo store invariato.
+                 *   - Restituisce il valore associato e lo store invariato.
                  *
                  * Solleva: Fail se la locazione non è definita nello store.
                  *)
-                | Syntax.Deref l =>
-                    (case Store.lookup (s, l) of
-                    SOME n => (Syntax.Integer n, s)
-                    | NONE => raise Fail ("Locazione non definita: " ^ l))
+                | Syntax.Deref e =>
+                    let val (ve, s1) = eval' (depth-1, e, s)
+                    in
+                        case ve of
+                            Syntax.Loc l => (case Store.lookup (s1, l) of SOME v => (v, s1) | NONE => raise Fail ("Locazione non definita: " ^ l))
+                            | _ => raise Fail ("Dereferenziazione su valore non-loc: " ^ PrintExpr.printexp ve)
+                    end
                 (* Riduzione Assign (assegnamento)
                  *
                  * Scopo: Valutare l'espressione da assegnare e aggiornare lo store.
@@ -202,22 +215,24 @@ structure BigStepCBV = struct
                  *
                  * Comportamento:
                  *   1. Valuta l'espressione 'e' a un valore v e store s1.
-                 *   2. Se v è un intero, prova ad aggiornare la locazione l nello store.
+                 *   2. Se v è un valore, prova ad aggiornare la locazione l nello store.
                  *   3. Se l'update ha successo restituisce Skip e il nuovo store;
                  *      altrimenti solleva Fail.
                  *
-                 * Solleva: Fail su update fallito o se il valore non è intero.
+                 * Solleva: Fail su update fallito o se il valore non è un valore.
                  *)
-                | Syntax.Assign (l, e) =>
-                    let
-                        val (v, s1) = eval' (depth-1, e, s)
+                | Syntax.Assign (e1, e2) =>
+                    let val (lv, s1) = eval' (depth-1, e1, s)
                     in
-                    case v of
-                        Syntax.Integer n =>
-                        (case Store.update (s1, (l, n)) of
-                            SOME s' => (Syntax.Skip, s')
-                        | NONE => raise Fail ("Impossibile aggiornare la locazione: " ^ l))
-                    | _ => raise Fail "Solo valori interi possono essere assegnati"
+                        case lv of
+                            Syntax.Loc l => (
+                                let val (v2, s2) = eval' (depth-1, e2, s1)
+                                in case Store.update (s2, (l, v2)) of
+                                    SOME s' => (Syntax.Skip, s')
+                                    | NONE => raise Fail ("Impossibile aggiornare la locazione: " ^ l)
+                                end
+                            )
+                            | _ => raise Fail ("Assegnamento su non-loc: " ^ PrintExpr.printexp lv)
                     end
                 (* Riduzione Seq (sequenza)
                  *
@@ -373,8 +388,7 @@ structure BigStepCBV = struct
                  * Comportamento:
                  *   - Valuta la funzione e1; se è una fn, sostituisce e2 direttamente
                  *     nel corpo senza valutarlo (sintassi CBN).
-                 *   - In contesti CBV puro l'uso di AppCBN è raro; qui viene supportato
-                 *     per compatibilità.
+                 *   - In contesti CBV puro l'uso di AppCBN è raro; qui viene supportato.
                  *)
                 | Syntax.AppCBN (e1, e2) =>
                     let
@@ -464,6 +478,33 @@ structure BigStepCBV = struct
                         (Casts.value_cast_to_type (t, v), s1)
                         handle Fail msg => raise Fail msg
                     )
+                    end
+                (* Valutazione Ref (allocazione in memoria) - CBV
+                 *
+                 * Semantica: in big-step call-by-value, l'argomento di `ref`
+                 * viene valutato completamente prima di allocare. La regola
+                 * procede quindi come segue:
+                 * 1. Valuta `e` ottenendo un valore `v` e uno store intermedio `s1`.
+                 * 2. Genera una locazione fresca `l` con `Location.fresh_loc()`.
+                 * 3. Aggiorna lo store con la coppia `(l, v)` e restituisce
+                 *    `Loc l` insieme al nuovo store.
+                 *
+                 * Forma di giudizio (semplificata):
+                 *   (ref e, σ) ⇓ (loc l, σ[l ↦ v])  se (e, σ) ⇓ (v, σ1)
+                 *
+                 * Note:
+                 * - Lo store risultante usa la rappresentazione cons-list
+                 *   `(l, v) :: s1` coerente con gli altri aggiornamenti dello
+                 *   store nel progetto.
+                 * - Eventuali errori nell'allocazione vengono propagati come Fail.
+                 *)
+                | Syntax.Ref e =>
+                    let
+                        val (v, s1) = eval' (depth-1, e, s)
+                        val l = Location.fresh_loc ()
+                        val s' = (l, v) :: s1
+                    in
+                        (Syntax.Loc l, s')
                     end
                 (* Fixpoint (Fix) per ricorsione generale
                  * 

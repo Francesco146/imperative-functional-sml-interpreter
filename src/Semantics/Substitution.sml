@@ -59,16 +59,18 @@ structure Substitution = struct
         | free_vars (Syntax.Op (e1, _, e2)) = ListOps.list_union (free_vars e1) (free_vars e2)
         | free_vars (Syntax.Not e) = free_vars e
         | free_vars (Syntax.If (e1,e2,e3)) = ListOps.list_union (free_vars e1) (ListOps.list_union (free_vars e2) (free_vars e3))
-        | free_vars (Syntax.Assign (_, e)) = free_vars e
-        | free_vars (Syntax.Deref _) = []
+        | free_vars (Syntax.Assign (e1, e2)) = ListOps.list_union (free_vars e1) (free_vars e2)
+        | free_vars (Syntax.Deref e) = free_vars e
         | free_vars (Syntax.Seq (e1, e2)) = ListOps.list_union (free_vars e1) (free_vars e2)
         | free_vars (Syntax.While (e1, e2)) = ListOps.list_union (free_vars e1) (free_vars e2)
         | free_vars (Syntax.Choice (e1, e2)) = ListOps.list_union (free_vars e1) (free_vars e2)
         | free_vars (Syntax.Parallel (e1, e2)) = ListOps.list_union (free_vars e1) (free_vars e2)
         | free_vars (Syntax.Await (e1, e2)) = ListOps.list_union (free_vars e1) (free_vars e2)
-        | free_vars (Syntax.Record fields) = List.foldl (fn ((_,e), acc) => ListOps.list_union (free_vars e) acc) [] fields
+        | free_vars (Syntax.Record fields) = List.concat (List.map (free_vars o #2) fields)
         | free_vars (Syntax.Proj (_, e)) = free_vars e
         | free_vars (Syntax.Cast (_, e)) = free_vars e
+        | free_vars (Syntax.Ref e) = free_vars e
+        | free_vars (Syntax.Loc _) = []
         | free_vars (Syntax.Fn (x, _, e)) = ListOps.list_remove x (free_vars e)
         | free_vars (Syntax.App (e1, e2)) = ListOps.list_union (free_vars e1) (free_vars e2)
         | free_vars (Syntax.AppCBN (e1, e2)) = ListOps.list_union (free_vars e1) (free_vars e2)
@@ -103,16 +105,18 @@ structure Substitution = struct
         | rename_free old new (Syntax.Op (e1, opr, e2)) = Syntax.Op (rename_free old new e1, opr, rename_free old new e2)
         | rename_free old new (Syntax.Not e) = Syntax.Not (rename_free old new e)
         | rename_free old new (Syntax.If (e1,e2,e3)) = Syntax.If (rename_free old new e1, rename_free old new e2, rename_free old new e3)
-        | rename_free old new (Syntax.Assign (l, e)) = Syntax.Assign (l, rename_free old new e)
-        | rename_free old new (Syntax.Deref l) = Syntax.Deref l
+        | rename_free old new (Syntax.Assign (e1, e2)) = Syntax.Assign (rename_free old new e1, rename_free old new e2)
+        | rename_free old new (Syntax.Deref e) = Syntax.Deref (rename_free old new e)
         | rename_free old new (Syntax.Seq (e1, e2)) = Syntax.Seq (rename_free old new e1, rename_free old new e2)
         | rename_free old new (Syntax.While (e1, e2)) = Syntax.While (rename_free old new e1, rename_free old new e2)
         | rename_free old new (Syntax.Choice (e1, e2)) = Syntax.Choice (rename_free old new e1, rename_free old new e2)
         | rename_free old new (Syntax.Parallel (e1, e2)) = Syntax.Parallel (rename_free old new e1, rename_free old new e2)
         | rename_free old new (Syntax.Await (e1, e2)) = Syntax.Await (rename_free old new e1, rename_free old new e2)
-        | rename_free old new (Syntax.Record fields) = Syntax.Record (List.map (fn (l,e) => (l, rename_free old new e)) fields)
+        | rename_free old new (Syntax.Record fields) = Syntax.Record (List.map (fn (lab, e) => (lab, rename_free old new e)) fields)
         | rename_free old new (Syntax.Proj (lab, e)) = Syntax.Proj (lab, rename_free old new e)
         | rename_free old new (Syntax.Cast (t, e)) = Syntax.Cast (t, rename_free old new e)
+        | rename_free old new (Syntax.Ref e) = Syntax.Ref (rename_free old new e)
+        | rename_free _ _ (Syntax.Loc l) = Syntax.Loc l
         | rename_free old new (Syntax.Fn (x, t, e)) = if x = old then Syntax.Fn (x, t, e) else Syntax.Fn (x, t, rename_free old new e)
         | rename_free old new (Syntax.App (e1, e2)) = Syntax.App (rename_free old new e1, rename_free old new e2)
         | rename_free old new (Syntax.AppCBN (e1, e2)) = Syntax.AppCBN (rename_free old new e1, rename_free old new e2)
@@ -160,8 +164,8 @@ structure Substitution = struct
         | subst v x (Syntax.Op (e1, opr, e2)) = Syntax.Op (subst v x e1, opr, subst v x e2) (* Sostituisce ricorsivamente in entrambi gli operandi *)
         | subst v x (Syntax.Not e) = Syntax.Not (subst v x e)
         | subst v x (Syntax.If (e1, e2, e3)) = Syntax.If (subst v x e1, subst v x e2, subst v x e3) (* Sostituisce ricorsivamente in condizione e rami *)
-        | subst v x (Syntax.Assign (l, e)) = Syntax.Assign (l, subst v x e) (* Sostituisce solo nell'espressione assegnata *)
-        | subst v x (Syntax.Deref l) = Syntax.Deref l
+        | subst v x (Syntax.Assign (e1, e2)) = Syntax.Assign (subst v x e1, subst v x e2) (* Sostituisce in entrambi i lati dell'assegnamento *)
+        | subst v x (Syntax.Deref e) = Syntax.Deref (subst v x e)
         | subst v x (Syntax.Seq (e1, e2)) = Syntax.Seq (subst v x e1, subst v x e2) (* Sostituisce ricorsivamente in entrambe le espressioni *)
         | subst v x (Syntax.While (e1, e2)) = Syntax.While (subst v x e1, subst v x e2) (* Sostituisce ricorsivamente in condizione e corpo *)
         | subst v x (Syntax.Choice (e1, e2)) = Syntax.Choice (subst v x e1, subst v x e2) (* Sostituisce ricorsivamente in entrambi i rami *)
@@ -225,4 +229,6 @@ structure Substitution = struct
         | subst v x (Syntax.Record fields) = Syntax.Record (List.map (fn (lab, e) => (lab, subst v x e)) fields)
         | subst v x (Syntax.Proj (lab, e)) = Syntax.Proj (lab, subst v x e)
         | subst v x (Syntax.Cast (t, e)) = Syntax.Cast (t, subst v x e)
+        | subst v x (Syntax.Ref e) = Syntax.Ref (subst v x e)
+        | subst v x (Syntax.Loc l) = Syntax.Loc l
 end;

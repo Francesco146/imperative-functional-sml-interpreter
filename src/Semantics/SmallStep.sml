@@ -192,16 +192,22 @@ structure SmallStep = struct
          * Comportamento:
          *   - Deref è già completamente valutato (non ha sottoespressioni)
          *   - Lookup immediato nello store
-         *   - Restituisce valore intero memorizzato
+         *   - Restituisce il valore associato alla locazione
          *   - Store rimane invariato (operazione read-only)
          * 
          * Solleva: Fail se locazione non definita nello store
          *)
-        | reduce (Syntax.Deref l,s) = (
-            case Store.lookup (s,l) of
-                SOME n => SOME(Syntax.Integer n,s)
-                | NONE => raise Fail ("Locazione non definita: " ^ l)
+        | reduce (Syntax.Deref e,s) = (
+            if Values.is_value e then (
+                case e of
+                    Syntax.Loc l => (case Store.lookup (s,l) of SOME v => SOME(v,s) | NONE => raise Fail ("Locazione non definita: " ^ l))
+                    | _ => raise Fail ("Dereferenziazione su valore non-loc: " ^ PrintExpr.printexp e)
+            ) else (
+                case reduce (e,s) of
+                    SOME (e',s') => SOME (Syntax.Deref e', s')
+                    | NONE => NONE
             )
+        )
         
         (* Riduzione Assign (assegnamento)
          * 
@@ -221,23 +227,32 @@ structure SmallStep = struct
          *   2. Altrimenti: riduci e (congruenza)
          * 
          * Nota:
-         *   Solo valori interi possono essere assegnati.
+         *   Può contenere valori generici; l'assegnamento accetta
+         *   qualsiasi valore runtime (Integer, Boolean, Skip, Fn, Record, ...).
          *   L'assegnamento completato diventa Skip.
          * 
          * Solleva: Fail se locazione non aggiornabile o tipo errato
          *)
-        | reduce (Syntax.Assign (l,e),s) = (
-            case e of
-                Syntax.Integer n => (
-                    case Store.update (s,(l,n)) of
-                        SOME s' => SOME(Syntax.Skip, s')   (* Assegna valore intero alla locazione, l'assegnamento è completato e si trasforma in Skip *)
-                        | NONE => raise Fail ("Impossibile aggiornare la locazione: " ^ l)
-                )
-                | _ => (
-                    case reduce (e,s) of
-                        SOME (e',s') => SOME(Syntax.Assign (l,e'), s') (* Riduci l'espressione per prima *)
-                        | NONE => NONE
-                )
+        | reduce (Syntax.Assign (e1,e2),s) = (
+            if Values.is_value e1 then (
+                case e1 of
+                    Syntax.Loc l => (
+                        if Values.is_value e2 then (
+                            case Store.update (s, (l, e2)) of
+                                SOME s' => SOME(Syntax.Skip, s')
+                                | NONE => raise Fail ("Impossibile aggiornare la locazione: " ^ l)
+                        ) else (
+                            case reduce (e2, s) of
+                                SOME (e2', s') => SOME (Syntax.Assign (e1, e2'), s')
+                                | NONE => NONE
+                        )
+                    )
+                    | _ => raise Fail ("Assegnamento su non-loc: " ^ PrintExpr.printexp e1)
+            ) else (
+                case reduce (e1, s) of
+                    SOME (e1', s') => SOME (Syntax.Assign (e1', e2), s')
+                    | NONE => NONE
+            )
         )
         
         (* Riduzione While (ciclo iterativo)
@@ -444,16 +459,46 @@ structure SmallStep = struct
         *         da Casts.value_cast_to_type.
         *)
         | reduce (Syntax.Cast (t, e), s) = (
-                if Values.is_value e then (
-                    SOME (Casts.value_cast_to_type (t, e), s)
-                    handle Fail msg => raise Fail msg
-                ) else (
-                    case reduce (e, s) of
-                        SOME (e', s') => SOME (Syntax.Cast (t, e'), s')
-                    | NONE => NONE
-                )
+            if Values.is_value e then (
+                SOME (Casts.value_cast_to_type (t, e), s)
+                handle Fail msg => raise Fail msg
+            ) else (
+                case reduce (e, s) of
+                    SOME (e', s') => SOME (Syntax.Cast (t, e'), s')
+                | NONE => NONE
             )
-        
+        )
+        (* Riduzione Ref (allocazione in memoria)
+         *
+         * Semantica: L'operatore `ref e` alloca una nuova locazione nello
+         * store e vi memorizza il valore risultante dalla valutazione di
+         * `e`. In small-step l'allocazione avviene in due casi distinti:
+         * - Congruenza: se `e` non è ancora un valore, si riduce `e`.
+         * - Allocazione: se `e` è un valore `v`, si genera una locazione
+         *   fresca `l`, si aggiorna lo store con la coppia `(l, v)` e si
+         *   restituisce la locazione `Loc l` come risultato della riduzione.
+         *
+         * Regole (semplificate):
+         *   (ref v, σ) → (loc l, σ[l ↦ v])   se v è valore e l fresh
+         *   (ref e, σ) → (ref e', σ')       se (e, σ) → (e', σ')
+         *
+         * Note:
+         * - `Location.fresh_loc` fornisce una locazione unica non presente
+         *   nello store corrente.
+         * - Lo store viene aggiornato restituendo una nuova versione
+         *   rappresentata qui come lista di associazioni `(l,v)::s`.
+         * - Fallimenti nell'aggiornamento dello store sono segnalati con
+         *   `Fail` (caso non previsto nell'implementazione attuale).
+         *)
+        | reduce (Syntax.Ref e, s) = (
+            if Values.is_value e then (
+                let val l = Location.fresh_loc () in SOME (Syntax.Loc l, (l, e)::s) end
+            ) else (
+                case reduce (e, s) of
+                    SOME (e', s') => SOME (Syntax.Ref e', s')
+                    | NONE => NONE
+            )
+        )       
         (* Riduzione App (applicazione funzione Call-by-Value)
          * 
          * Semantica: Applicazione strict con valutazione eager dell'argomento
@@ -799,6 +844,16 @@ structure SmallStep = struct
      *)
     | reduce (Syntax.Rec (f, b), s) = SOME (Syntax.Fix b, s)
     | reduce (Syntax.RecV (f, b), s) = SOME (Syntax.FixV b, s)
+    (* Riduzione Loc (locazione di memoria)
+     * 
+     * Semantica: Le locazioni sono valori in forma normale
+     * 
+     * Comportamento:
+     *   - NONE: le locazioni non si riducono ulteriormente.
+     *   - Rappresentano indirizzi di memoria allocati (da Ref).
+     *   - Usate con Deref e Assign per accesso/modifica store.
+     *)
+    | reduce (Syntax.Loc _, s) = NONE
 
     (* Valutazione iterativa con contatore decrescente
      * 
