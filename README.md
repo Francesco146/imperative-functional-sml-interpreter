@@ -13,6 +13,7 @@ Questo progetto implementa un **interprete completo per un linguaggio imperativo
 - **Downcast espliciti** con controlli a runtime
 - **Gestione dello stato mutabile** tramite store e riferimenti
 - **Ricorsione con punti fissi** (fixpoint) sia in CBV che in CBN
+- **Riferimenti generali (refT Extension)** con allocazione dinamica della memoria e tipi `ref T`
 
 ![divider](https://raw.githubusercontent.com/andreasbm/readme/master/assets/lines/aqua.png)
 
@@ -176,6 +177,10 @@ datatype expr =
     | FixV of expr                             (* fix_v e *)
     | Rec of string * expr                     (* rec f.B *)
     | RecV of string * expr                    (* rec_v f.B *)
+    | Loc of string                            (* l (location) *)
+    | Ref of expr                              (* ref e *)
+    | DerefExpr of expr                        (* !e *)
+    | AssignExpr of expr * expr                (* e1 := e2 *)
 ```
 
 ### Sistema di Tipi
@@ -187,6 +192,7 @@ datatype typ =
   | UnitType                                    (* unit *)
   | FunType of typ * typ                        (* t1 -> t2 *)
   | RecordType of (string * typ) list           (* { l1 : t1, ..., ln : tn } *)
+  | RefType of typ                              (* ref t *)
 ```
 
 **Sottotipaggio:**
@@ -204,6 +210,52 @@ type store = (string * int) list
 - lookup : store -> string -> int option
 - update : store -> string -> int -> store
 ```
+
+### Riferimenti Generali (refT Extension)
+
+L'interprete supporta **riferimenti generali** con allocazione dinamica:
+
+**Costrutti:**
+
+- `ref e`: alloca una nuova locazione contenente il valore di `e`
+- `!e`: dereferenzia un riferimento (restituisce il valore contenuto)
+- `e1 := e2`: assegna il valore di `e2` alla locazione `e1`
+- `l`: locazione (valore)
+
+**Tipi:**
+
+- `ref T`: tipo riferimento a valori di tipo `T`
+
+**Regole di tipaggio:**
+
+```
+Γ ⊢ e : T
+─────────────────        (ref)
+Γ ⊢ ref e : ref T
+
+Γ ⊢ e1 : ref T    Γ ⊢ e2 : T
+───────────────────────────────        (assign)
+Γ ⊢ e1 := e2 : unit
+
+Γ ⊢ e : ref T
+──────────────        (deref)
+Γ ⊢ !e : T
+```
+
+**Semantica operazionale:**
+
+```
+⟨ref v, s⟩ → ⟨l, s[l ↦ v]⟩    dove l ∉ dom(s)    (allocazione)
+⟨!l, s⟩ → ⟨v, s⟩              dove s(l) = v      (dereferenziazione)
+⟨l := v, s⟩ → ⟨skip, s[l ↦ v]⟩                   (assegnamento)
+```
+
+**Caratteristiche:**
+
+- Allocazione dinamica di memoria a runtime
+- Funzioni possono astrarre su riferimenti: `fn x : ref T => !x`
+- Supporto per riferimenti annidati: `ref (ref 3)`
+- Store mappa locazioni a valori arbitrari (non solo interi)
 
 ![divider](https://raw.githubusercontent.com/andreasbm/readme/master/assets/lines/aqua.png)
 
@@ -385,6 +437,32 @@ val prog = Seq(
 
 **CBV**: argomento valutato una volta → `a` incrementato 1 volta  
 **CBN**: argomento valutato a ogni uso (due `x` in `x + x`) → `a` incrementato 2 volte
+
+### Esempio 5: Riferimenti Generali
+
+```sml
+(* Allocazione dinamica *)
+val prog = Seq(
+    Ref(Integer 5),
+    Ref(Boolean true)
+)
+(* Crea due locazioni: { l1 = 5, l2 = true } *)
+
+(* Funzioni su riferimenti *)
+val incr = Fn("r", RefType IntType,
+              AssignExpr(Var "r", 
+                         Op(DerefExpr(Var "r"), Plus, Integer 1)))
+val prog = Seq(
+    Let("x", RefType IntType, Ref(Integer 0),
+        Seq(App(incr, Var "x"),
+            DerefExpr(Var "x")))
+)
+(* Risultato: 1 *)
+
+(* Riferimenti annidati *)
+val prog = Ref(Ref(Integer 42))
+(* Tipo: ref (ref int) *)
+```
 
 ![divider](https://raw.githubusercontent.com/andreasbm/readme/master/assets/lines/aqua.png)
 
