@@ -68,7 +68,7 @@ structure Casts = struct
                                                     "Runtime: downcast fallito per campo '" ^ lab ^ "': atteso tipo '" ^ (PrintType.type_name treq) ^ "', ma ottenuto '" ^ (PrintType.type_name tv) ^ "'. Valore sorgente del campo: " ^ Values.value_to_string fv ^ "."
                                                 )
                                         | NONE => raise Fail (
-                                            "Runtime: downcast fallito per campo '" ^ lab ^ "': tipo del campo sorgente non riconosciuto. Valore sorgente del campo: '" ^ Values.value_to_string fv ^ "'."
+                                            "Runtime: downcast fallito per campo '" ^ lab ^ "': tipo del campo sorgente non riconosciuto. Valore sorgente del campo: '" ^ Values.value_to_string_typed NONE fv ^ "'."
                                         )
                                 )
                                 | NONE => (
@@ -90,6 +90,8 @@ structure Casts = struct
                         "Runtime: downcast fallito a tipo '" ^ (PrintType.type_name t) ^ "': parametro incompatibile. Il valore sorgente è una funzione con parametro '" ^ (PrintType.type_name srcParamT) ^ "', ma il contesto richiede una funzione che accetti '" ^ (PrintType.type_name argT) ^ "'."
                     )
                 )
+            (* Locazioni sono già tipizzate - accettale per i tipi ref *)
+            | (Types.Ref _, Syntax.Loc _) => v
             | (_, _) => (
                 case Values.arg_type_of_value v of
                     NONE => raise Fail ("Runtime: downcast fallito: argomento non riconosciuto")
@@ -100,7 +102,6 @@ structure Casts = struct
                         )
             )
         )
-
     (* Verifica tipo argomento e applica funzione (beta-reduction)
      * 
      * Scopo: Centralizzare la logica di applicazione funzione con type checking

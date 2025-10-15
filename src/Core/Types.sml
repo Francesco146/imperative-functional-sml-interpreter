@@ -16,13 +16,12 @@
  *    - Arrow: tipi funzione T1 -> T2
  *    - RecordType: tipi record strutturali
  *
- * 2. Tipi delle Locazioni (type_loc):
- *    - intref: riferimenti mutabili a interi
+ * 2. Tipi delle Locazioni (Ref type_L1):
+ *    - Ref T: riferimenti mutabili a valori di tipo T (ref T)
  *
  * 3. Ambienti (Environments):
- *    - typeEnv: mappa locazioni a type_loc
+ *    - typeEnv: mappa locazioni a type_L1
  *    - varEnv: mappa variabili a type_L1
- *    - store: mappa locazioni a valori runtime
  *
  * Design:
  *   Il sistema di tipi supporta sottotipizzazione strutturale per record e
@@ -58,33 +57,18 @@ structure Types = struct
             | bool                                   (* Tipo booleano *)
             | Arrow of type_L1 * type_L1             (* Tipo funzione T1 -> T2 *)
             | RecordType of (string * type_L1) list  (* Tipo record: lista ordinata di (etichetta, tipo) *)
-
-    (* Tipi per locazioni di memoria
-     * 
-     * Descrizione:
-     *   Classifica il tipo di valore memorizzato in una locazione.
-     *   Usato dal type checker per verificare operazioni su riferimenti.
-     * 
-     * Costruttori:
-     *   - intref: Riferimento mutabile a un valore intero
-     * 
-     * Nota:
-     *   Attualmente supporta solo riferimenti a interi. Potrebbe essere
-     *   esteso per supportare altri tipi di riferimenti.
-     *)
-    datatype type_loc =
-        intref  (* Riferimento a un intero *)
+            | Ref of type_L1                         (* Riferimento mutabile a un valore di tipo T (ref T) *)
 
     (* Ambiente dei tipi per locazioni
      * 
-     * Tipo: (loc * type_loc) list
+     * Tipo: (loc * type_L1) list
      * 
      * Scopo:
      *   Mappa ogni locazione al suo tipo. Usato dal type checker per
      *   verificare che le operazioni di dereferenziazione e assegnamento
-     *   siano type-safe.
+     *   siano type-safe. Le locazioni hanno tipo Ref T.
      *)
-    type typeEnv = (loc * type_loc) list
+    type typeEnv = (loc * type_L1) list
 
     (* Ambiente dei tipi per variabili
      * 
@@ -101,21 +85,4 @@ structure Types = struct
      *   - Supporto per polimorfismo parametrico (se implementato)
      *)
     type varEnv = (string * type_L1) list
-
-    (* Store (memoria runtime)
-     * 
-     * Tipo: (loc * int) list
-     * 
-     * Scopo:
-     *   Rappresenta lo stato della memoria a runtime come lista associativa
-     *   di coppie (locazione, valore). Attualmente supporta solo valori interi.
-     * 
-     * Comportamento:
-     *   - Ricerca: lookup nel modulo Store
-     *   - Aggiornamento: update nel modulo Store (funzionale, non distruttivo)
-     * 
-     * Nota:
-     *   Lo store è immutabile (funzionale). Ogni update produce un nuovo store.
-     *)
-    type store = (loc * int) list
 end;
