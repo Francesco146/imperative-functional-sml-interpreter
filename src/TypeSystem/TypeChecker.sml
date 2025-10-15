@@ -1,7 +1,44 @@
 (* Inferenza dei tipi *)
 
 structure TypeChecker = struct
-    (* Funzione di inferenza del tipo *)
+    (* Funzione di inferenza del tipo
+     *
+     * Scopo: Calcolare il tipo statico (se esiste) di un'espressione secondo
+     * le regole del sistema di tipi del linguaggio. La funzione `infertype'`
+     * prende due ambienti e un'espressione e restituisce `SOME t` se l'espressione
+     * ha tipo `t`, altrimenti `NONE` per indicare errore di tipo.
+     *
+     * Input:
+     *  - varGamma : ambiente delle variabili term-level (lista di coppie (x, T))
+     *  - locGamma : ambiente delle locazioni (store typing) (lista di coppie (l, T))
+     *  - expr     : l'espressione da tipare (costrutti definiti in Syntax)
+     *
+     * Output:
+     *  - SOME t : tipo inferito correttamente
+     *  - NONE   : l'espressione non è tipabile sotto gli ambienti dati
+     *
+     * Proprieta' e convenzioni:
+     *  - Il controllo dei tipi per applicazioni tiene conto del sottotipo
+     *    tramite `Subtyping.subtype` (coercizioni ammesse staticamente).
+     *  - I cast statici sono controllati (Cast e Fix sono gestiti qui
+     *    con le regole specifiche documentate inline).
+     *  - Per record si costruisce un `Types.RecordType` con l'elenco dei tipi
+     *    dei campi mantenendo l'ordine e verificando etichette uniche.
+     *  - Le locazioni (`Loc l`) vengono risolte interrogando `locGamma` via
+     *    `Store.lookup`, che restituisce il tipo associato alla locazione.
+     *
+     * Errori comuni gestiti:
+     *  - Tipo della condizione non booleano in `If`/`While`.
+     *  - Applicazione su valore non-funzione.
+     *  - Assegnamento su non-loc o mismatch di tipi per l'assegnamento.
+     *  - Cast statici non consentiti secondo le regole di sottotipo.
+     *
+     * Nota: Questa funzione 
+     * - non muta gli ambienti, li usa solo per ricerca dei tipi;
+     * - deve essere richiamata ricorsivamente su sottoespressioni per
+     *   inferire i loro tipi; molte regole seguono la semantica CBV/CBN
+     *   distinguendo costruzioni come `Let` e `LetCBN` dove necessario.
+     *)
     fun infertype' varGamma locGamma (Syntax.Integer n) = SOME Types.int
         | infertype' varGamma locGamma (Syntax.Boolean b) = SOME Types.bool
         | infertype' varGamma locGamma (Syntax.Op (e1,opr,e2)) = (
@@ -38,15 +75,15 @@ structure TypeChecker = struct
                 (SOME Types.bool, SOME t2, SOME t3) => (if t2 = t3 then SOME t2 else NONE)  (* La condizione deve essere booleana, i rami devono avere lo stesso tipo *)
                 | _ => NONE  (* Errore di tipo *)
         )
-        | infertype' varGamma locGamma (Syntax.Deref l) = (
-            case Store.lookup (locGamma,l) of
-                SOME Types.intref => SOME Types.int  (* La dereferenziazione di intref restituisce int *)
-                | NONE => NONE  (* Locazione non definita *)
+        | infertype' varGamma locGamma (Syntax.Deref e) = (
+            case e of
+                Syntax.Loc l => (case Store.lookup (locGamma,l) of SOME (Types.Ref t) => SOME t | SOME _ => NONE | NONE => NONE)
+                | _ => (case infertype' varGamma locGamma e of SOME (Types.Ref t) => SOME t | _ => NONE)
         )
-        | infertype' varGamma locGamma (Syntax.Assign (l,e)) = (
-            case (Store.lookup (locGamma,l), infertype' varGamma locGamma e) of
-                (SOME Types.intref, SOME Types.int) => SOME Types.unit  (* L'assegnamento a intref richiede int, restituisce unit *)
-                | _ => NONE  (* Errore di tipo *)
+        | infertype' varGamma locGamma (Syntax.Assign (e1,e2)) = (
+            case e1 of
+                Syntax.Loc l => (case (Store.lookup (locGamma,l), infertype' varGamma locGamma e2) of (SOME (Types.Ref t), SOME t2) => (if Subtyping.subtype t2 t then SOME Types.unit else NONE) | _ => NONE)
+                | _ => (case (infertype' varGamma locGamma e1, infertype' varGamma locGamma e2) of (SOME (Types.Ref t), SOME t2) => (if Subtyping.subtype t2 t then SOME Types.unit else NONE) | _ => NONE)
         )
         | infertype' varGamma locGamma (Syntax.Skip) = SOME Types.unit
         | infertype' varGamma locGamma (Syntax.Seq (e1,e2)) = (
@@ -133,6 +170,11 @@ structure TypeChecker = struct
                 | (SOME t1, SOME t2) => (raise Fail ("Errore di tipo nella applicazione CBN: attesa una funzione ma ottenuto " ^ (PrintType.type_to_string t1)))
                 | _ => NONE
         )
+        | infertype' varGamma locGamma (Syntax.Ref e) = (
+            case infertype' varGamma locGamma e of
+                SOME t => SOME (Types.Ref t)
+                | NONE => NONE
+        )
         | infertype' varGamma locGamma (Syntax.Cast (t, e)) = (
             case infertype' varGamma locGamma e of
                 SOME t' =>
@@ -175,6 +217,11 @@ structure TypeChecker = struct
                         SOME (Types.Arrow (t1,t2)) 
                     else NONE
                 | _ => NONE
+        )
+        | infertype' varGamma locGamma (Syntax.Loc l) = (
+            case Store.lookup (locGamma, l) of
+                SOME t => SOME t
+                | NONE => NONE
         )
     | infertype' varGamma locGamma (Syntax.Rec (f,b)) = infertype' varGamma locGamma (Syntax.Fix b)
     | infertype' varGamma locGamma (Syntax.RecV (f,b)) = infertype' varGamma locGamma (Syntax.FixV b)
