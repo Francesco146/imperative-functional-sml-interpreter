@@ -10,8 +10,6 @@ use "src/Core/Types.sml";
 open Types;
 use "src/Core/Syntax.sml";
 open Syntax;
-use "src/Core/Values.sml";
-open Values;
 
 (* Layer 2: Utils - Utility indipendenti *)
 use "src/Utils/Colors.sml";
@@ -23,13 +21,19 @@ open Fresh;
 use "src/Utils/ListOps.sml";
 open ListOps;
 
-(* Layer 2b: PrettyPrint - Stampa tipi ed espressioni *)
+(* Layer 2b: PrettyPrint - Stampa tipi (necessario per Values) *)
 use "src/PrettyPrint/PrintType.sml";
 open PrintType;
+
+(* Layer 2c: Core Values (richiede PrintType per mostrare signature funzioni) *)
+use "src/Core/Values.sml";
+open Values;
+
+(* Layer 2d: PrettyPrint - Stampa espressioni *)
 use "src/PrettyPrint/PrintExpr.sml";
 open PrintExpr;
 
-(* Layer 2c: DivergenceGuard - Protezione divergenza *)
+(* Layer 2e: DivergenceGuard - Protezione divergenza *)
 use "src/Utils/DivergenceGuard.sml";
 open DivergenceGuard;
 
@@ -48,6 +52,8 @@ open Fixpoint;
 (* Layer 5: Semantics - Store operations (needed by TypeChecker) *)
 use "src/Semantics/Store.sml";
 open Store;
+use "src/Semantics/Location.sml";
+open Location;
 
 (* Layer 6: TypeSystem - Sistema di tipi *)
 use "src/TypeSystem/Subtyping.sml";
@@ -90,6 +96,8 @@ use "src/Tests/ConcurrencyTests.sml";
 use "src/Tests/SubtypingTests.sml";
 use "src/Tests/RecursionTests.sml";
 use "src/Tests/OperatorsTests.sml";
+use "src/Tests/RefTests.sml";
+use "src/Tests/StoreTypeTests.sml";
 
 val _ = TextIO.print("\n\n");
 val _ = println_colored (bold ^ bright_green) "═══════════════════════════════════════════";
