@@ -204,11 +204,19 @@ datatype typ =
 ### Store (memoria mutabile)
 
 ```sml
-type store = (string * int) list
+(* Lo store mappa locazioni (stringhe) a valori del linguaggio.
+    I valori possono essere interi, booleani, unit, record, chiusure, locazioni, ecc.
+    Qui indichiamo informalmente il tipo `value` per chiarezza; la definizione
+    concreta è fornita nel modulo `src/Core/Values.sml`.) *)
+
+type value = (* Integer of int | Boolean of bool | Unit | Closure of ... | Record of (string * value) list | Loc of string | ... *)
+
+type store = (string * value) list
 
 (* Operazioni principali *)
-- lookup : store -> string -> int option
-- update : store -> string -> int -> store
+- lookup : store -> string -> value option      (* restituisce NONE se la locazione non esiste *)
+- update : store -> string -> value -> store    (* aggiorna il contenuto di una locazione esistente *)
+- alloc  : store -> value -> (string * store)   (* alloca una nuova locazione fresca contenente il valore e restituisce la locazione e lo store aggiornato *)
 ```
 
 ### Riferimenti Generali (refT Extension)
@@ -228,7 +236,7 @@ L'interprete supporta **riferimenti generali** con allocazione dinamica:
 
 **Regole di tipaggio:**
 
-```
+```sml
 Γ ⊢ e : T
 ─────────────────        (ref)
 Γ ⊢ ref e : ref T
@@ -244,7 +252,7 @@ L'interprete supporta **riferimenti generali** con allocazione dinamica:
 
 **Semantica operazionale:**
 
-```
+```sml
 ⟨ref v, s⟩ → ⟨l, s[l ↦ v]⟩    dove l ∉ dom(s)    (allocazione)
 ⟨!l, s⟩ → ⟨v, s⟩              dove s(l) = v      (dereferenziazione)
 ⟨l := v, s⟩ → ⟨skip, s[l ↦ v]⟩                   (assegnamento)
@@ -310,7 +318,7 @@ Questo modella **race condition** realistiche.
 
 Width e depth subtyping per record, varianza per funzioni:
 
-```
+```sml
 { a : int, b : int, c : bool } <: { a : int, b : int }  (width)
 { a : T1 } <: { a : T2 }  se T1 <: T2                   (depth)
 (S1 -> T1) <: (S2 -> T2)  se S2 <: S1 e T1 <: T2        (varianza)
@@ -363,7 +371,7 @@ val store = [("l1", 1)]
 
 **Trace:**
 
-```
+```sml
 < l1 := 3; !l1 , { l1 = 1 }> 
 --> < skip; !l1 , { l1 = 3 }>
 --> < !l1 , { l1 = 3 }>
@@ -383,7 +391,7 @@ val store = [("l1", 8)]
 
 **Trace (una possibile):**
 
-```
+```sml
 < l1 := (!l1 + 1) || l1 := (!l1 + 1) , { l1 = 8 }>
 --> < l1 := (8 + 1) || l1 := (!l1 + 1) , { l1 = 8 }>    (* riduci sinistro *)
 --> < l1 := (8 + 1) || l1 := (8 + 1) , { l1 = 8 }>      (* riduci destro *)
@@ -504,7 +512,7 @@ val Fact = Fn("f", FunType(IntType, IntType),
 val fact = Fix Fact
 ```
 
-```
+```sml
 fact 3 → (fn z => if z = 0 then 1 else z × fact(z − 1)) 3
        → 3 × fact 2
        → 3 × 2 × fact 1
@@ -517,7 +525,7 @@ fact 3 → (fn z => if z = 0 then 1 else z × fact(z − 1)) 3
 
 ## Struttura del Progetto
 
-```
+```sml
 sml-full-interpreter/
 ├── Main.sml                 # Entry point
 ├── Interactive.sml          # REPL interattivo
