@@ -70,11 +70,23 @@ structure TypeChecker = struct
                 SOME Types.bool => SOME Types.bool
                 | _ => NONE
         )
-        | infertype' varGamma locGamma (Syntax.If (e1,e2,e3)) = (
-            case (infertype' varGamma locGamma e1, infertype' varGamma locGamma e2, infertype' varGamma locGamma e3) of
-                (SOME Types.bool, SOME t2, SOME t3) => (if t2 = t3 then SOME t2 else NONE)  (* La condizione deve essere booleana, i rami devono avere lo stesso tipo *)
-                | _ => NONE  (* Errore di tipo *)
-        )
+        (* =====================================================================
+         * ESERCIZIO: Tipizzazione If-then-else
+         * =====================================================================
+         * 
+         * Regola di tipo:
+         *   Γ ⊢ e1 : bool   Γ ⊢ e2 : T   Γ ⊢ e3 : T
+         *   -----------------------------------------------
+         *   Γ ⊢ if e1 then e2 else e3 : T
+         * 
+         * Suggerimenti:
+         *   - La condizione e1 DEVE avere tipo bool
+         *   - I due rami e2 ed e3 DEVONO avere lo stesso tipo T
+         *   - Se tutte le condizioni sono soddisfatte, restituisci SOME T
+         *   - Altrimenti restituisci NONE
+         *)
+        | infertype' varGamma locGamma (Syntax.If (e1,e2,e3)) = 
+            raise Fail "TODO: Implementare tipizzazione If"
         | infertype' varGamma locGamma (Syntax.Deref e) = (
             case e of
                 Syntax.Loc l => (case Store.lookup (locGamma,l) of SOME (Types.Ref t) => SOME t | SOME _ => NONE | NONE => NONE)
@@ -91,11 +103,22 @@ structure TypeChecker = struct
                 (SOME Types.unit, SOME t2) => SOME t2  (* La prima espressione deve essere unit, la sequenza ha il tipo della seconda espressione *)
                 | _ => NONE  (* Errore di tipo *)
         )
-        | infertype' varGamma locGamma (Syntax.While (e1,e2)) = (
-            case (infertype' varGamma locGamma e1, infertype' varGamma locGamma e2) of
-                (SOME Types.bool, SOME Types.unit) => SOME Types.unit  (* La condizione deve essere booleana, il corpo deve essere unit *)
-                | _ => NONE  (* Errore di tipo *)
-        )
+        (* =====================================================================
+         * ESERCIZIO: Tipizzazione While
+         * =====================================================================
+         * 
+         * Regola di tipo:
+         *   Γ ⊢ e1 : bool   Γ ⊢ e2 : unit
+         *   --------------------------------
+         *   Γ ⊢ while e1 do e2 : unit
+         * 
+         * Suggerimenti:
+         *   - La condizione e1 DEVE avere tipo bool
+         *   - Il corpo e2 DEVE avere tipo unit (comando imperativo)
+         *   - Il while restituisce sempre unit
+         *)
+        | infertype' varGamma locGamma (Syntax.While (e1,e2)) = 
+            raise Fail "TODO: Implementare tipizzazione While"
         | infertype' varGamma locGamma (Syntax.Choice(e1, e2)) = (
             case (infertype' varGamma locGamma e1, infertype' varGamma locGamma e2) of
                 (SOME Types.unit, SOME Types.unit) => SOME Types.unit  (* Entrambi i rami devono essere unit *)

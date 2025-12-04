@@ -159,26 +159,28 @@ structure SmallStep = struct
                     | NONE => NONE
         )
         
-        (* Riduzione If-then-else (condizionale)
+        (* =====================================================================
+         * ESERCIZIO: Riduzione If-then-else (condizionale)
+         * =====================================================================
          * 
-         * Regole:
-         *   - if true then e2 else e3  → e2
-         *   - if false then e2 else e3 → e3
-         *   - if e1 then e2 else e3    → if e1' then e2 else e3  (se e1 → e1')
+         * Regole da implementare:
+         *   - if true then e2 else e3  → e2  (ramo then)
+         *   - if false then e2 else e3 → e3  (ramo else)
+         *   - if e1 then e2 else e3 → if e1' then e2 else e3  (congruenza)
          * 
-         * Nota: Solo la condizione viene valutata, il ramo non scelto
-         *       non viene mai valutato (lazy sui rami)
+         * Suggerimenti:
+         *   - Pattern match su e1 per verificare se è Boolean true/false
+         *   - Se e1 è un valore booleano, restituisci il ramo appropriato
+         *   - Altrimenti, riduci e1 e ricostruisci l'If
+         *   - Solo la condizione viene valutata, il ramo non scelto
+         *     non viene mai valutato (lazy sui rami)
+         *
+         * Esempio:
+         *   (if true then 1 else 2, σ) → (1, σ)
+         *   (if (1<2) then 1 else 2, σ) → (if true then 1 else 2, σ)
          *)
-        | reduce (Syntax.If (e1,e2,e3),s) = (
-            case e1 of
-                Syntax.Boolean(true) => SOME(e2,s)
-                | Syntax.Boolean(false) => SOME(e3,s)
-                | _ => (
-                    case reduce (e1,s) of
-                        SOME(e1',s') => SOME(Syntax.If(e1',e2,e3),s')
-                        | NONE => NONE
-                )
-        )
+        | reduce (Syntax.If (e1,e2,e3),s) = 
+            raise Fail "TODO: Implementare riduzione If"
         
         (* Riduzione Deref (dereferenziamento locazione)
          * 
@@ -255,25 +257,28 @@ structure SmallStep = struct
             )
         )
         
-        (* Riduzione While (ciclo iterativo)
+        (* =====================================================================
+         * ESERCIZIO: Riduzione While (ciclo iterativo)
+         * =====================================================================
          * 
          * Semantica: Unfolding del ciclo in forma if-then-else
          * 
-         * Regola di riscrittura:
+         * Regola di riscrittura da implementare:
          *   while e1 do e2  →  if e1 then (e2; while e1 do e2) else skip
          * 
-         * Comportamento:
-         *   Espande il while in un condizionale che:
-         *   - Se e1 è vero: esegue e2 e ricorre
-         *   - Se e1 è falso: termina con skip
+         * Suggerimenti:
+         *   - Usa Syntax.If per costruire il condizionale
+         *   - Usa Syntax.Seq per la sequenza (e2; while e1 do e2)
+         *   - Usa Syntax.Skip per il ramo else
+         *   - Restituisci SOME con l'espressione trasformata
          * 
          * Nota:
-         *   Questa è la regola standard di traduzione dei cicli.
          *   Il while non viene valutato direttamente, ma riscritto
          *   in forma if-seq per sfruttare le regole esistenti.
          *   Ogni iterazione causa un nuovo unfolding.
          *)
-        | reduce (Syntax.While (e1,e2),s) = SOME(Syntax.If(e1,Syntax.Seq(e2,Syntax.While(e1,e2)),Syntax.Skip),s)
+        | reduce (Syntax.While (e1,e2),s) = 
+            raise Fail "TODO: Implementare riduzione While"
         
         (* Riduzione Skip (comando vuoto)
          * 
