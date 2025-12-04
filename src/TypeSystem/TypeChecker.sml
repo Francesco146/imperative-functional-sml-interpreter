@@ -41,35 +41,42 @@ structure TypeChecker = struct
      *)
     fun infertype' varGamma locGamma (Syntax.Integer n) = SOME Types.int
         | infertype' varGamma locGamma (Syntax.Boolean b) = SOME Types.bool
-        | infertype' varGamma locGamma (Syntax.Op (e1,opr,e2)) = (
-            case (infertype' varGamma locGamma e1, opr, infertype' varGamma locGamma e2) of
-                (SOME Types.int, Syntax.Plus, SOME Types.int) => SOME Types.int  (* L'addizione richiede interi, restituisce intero *)
-                | (SOME Types.int, Syntax.Minus, SOME Types.int) => SOME Types.int
-                | (SOME Types.int, Syntax.Times, SOME Types.int) => SOME Types.int
-                | (SOME Types.int, Syntax.Div, SOME Types.int) => SOME Types.int
-                | (SOME Types.int, Syntax.Mod, SOME Types.int) => SOME Types.int
-                (* Comparazione su ints *)
-                | (SOME Types.int, Syntax.LT, SOME Types.int) => SOME Types.bool
-                | (SOME Types.int, Syntax.LTEQ, SOME Types.int) => SOME Types.bool
-                | (SOME Types.int, Syntax.GT, SOME Types.int) => SOME Types.bool
-                | (SOME Types.int, Syntax.GTEQ, SOME Types.int) => SOME Types.bool  (* Il confronto richiede interi, restituisce booleano *)
-                (* Uguaglianza / disuguaglianza: ints e bools e records (strutturale) *)
-                | (SOME Types.int, Syntax.Eq, SOME Types.int) => SOME Types.bool
-                | (SOME Types.int, Syntax.NEQ, SOME Types.int) => SOME Types.bool
-                | (SOME Types.bool, Syntax.Eq, SOME Types.bool) => SOME Types.bool
-                | (SOME Types.bool, Syntax.NEQ, SOME Types.bool) => SOME Types.bool
-                | (SOME (Types.RecordType f1), Syntax.Eq, SOME (Types.RecordType f2)) => if f1 = f2 then SOME Types.bool else NONE
-                | (SOME (Types.RecordType f1), Syntax.NEQ, SOME (Types.RecordType f2)) => if f1 = f2 then SOME Types.bool else NONE
-                (* Operatori booleani *)
-                | (SOME Types.bool, Syntax.And, SOME Types.bool) => SOME Types.bool
-                | (SOME Types.bool, Syntax.Or, SOME Types.bool) => SOME Types.bool
-                | _ => NONE  (* Errore di tipo *)
-        )
-        | infertype' varGamma locGamma (Syntax.Not e) = (
-            case infertype' varGamma locGamma e of
-                SOME Types.bool => SOME Types.bool
-                | _ => NONE
-        )
+        (* =====================================================================
+         * ESERCIZIO: Tipizzazione operatori binari
+         * =====================================================================
+         * 
+         * Regole di tipo da implementare:
+         *   - Operatori aritmetici (+, -, *, /, mod): int × int → int
+         *   - Operatori di confronto (<, <=, >, >=): int × int → bool
+         *   - Uguaglianza/disuguaglianza (=, <>): 
+         *       * int × int → bool
+         *       * bool × bool → bool
+         *       * record × record (stesso tipo) → bool
+         *   - Operatori booleani (and, or): bool × bool → bool
+         *
+         * Suggerimenti:
+         *   - Usa infertype' ricorsivamente per ottenere i tipi di e1 ed e2
+         *   - Pattern match su (tipo_e1, operatore, tipo_e2)
+         *   - Restituisci SOME tipo_risultato se corretto, NONE altrimenti
+         *
+         * Esempio pattern matching:
+         *   (SOME Types.int, Syntax.Plus, SOME Types.int) => SOME Types.int
+         *)
+        | infertype' varGamma locGamma (Syntax.Op (e1,opr,e2)) = 
+            raise Fail "TODO: Implementare tipizzazione Op"
+        (* =====================================================================
+         * ESERCIZIO: Tipizzazione operatore Not
+         * =====================================================================
+         * 
+         * Regola di tipo: not : bool → bool
+         * 
+         * Suggerimenti:
+         *   - Verifica che l'argomento abbia tipo bool
+         *   - Se sì, restituisci SOME Types.bool
+         *   - Altrimenti NONE
+         *)
+        | infertype' varGamma locGamma (Syntax.Not e) = 
+            raise Fail "TODO: Implementare tipizzazione Not"
         | infertype' varGamma locGamma (Syntax.If (e1,e2,e3)) = (
             case (infertype' varGamma locGamma e1, infertype' varGamma locGamma e2, infertype' varGamma locGamma e3) of
                 (SOME Types.bool, SOME t2, SOME t3) => (if t2 = t3 then SOME t2 else NONE)  (* La condizione deve essere booleana, i rami devono avere lo stesso tipo *)

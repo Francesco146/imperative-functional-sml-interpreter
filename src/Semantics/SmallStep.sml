@@ -120,44 +120,47 @@ structure SmallStep = struct
          *   una forma valore booleano per decidere il ramo.
          *)
         | reduce (Syntax.Boolean b, s) = NONE  
-        (* Riduzione operatori binari (aritmetici, confronto, booleani)
+        (* =====================================================================
+         * ESERCIZIO: Riduzione operatori binari (aritmetici, confronto, booleani)
+         * =====================================================================
          * 
          * Semantica: Valutazione left-to-right strict (call-by-value)
          * 
-         * Regole:
+         * Regole da implementare:
          *   1. Se e1 e e2 sono entrambi valori: applica operatore (regola delta)
+         *      Usa: Operators.apply_operator (e1, opr, e2)
          *   2. Se solo e1 è valore: riduci e2 (congruenza destra)
          *   3. Altrimenti: riduci e1 (congruenza sinistra)
          * 
-         * L'ordine garantisce valutazione deterministica left-to-right
+         * Suggerimenti:
+         *   - Usa Values.is_value per verificare se un'espressione è un valore
+         *   - Usa reduce ricorsivamente per ridurre sottoespressioni
+         *   - Restituisci SOME (expr', store') per una riduzione riuscita
+         *   - L'ordine garantisce valutazione deterministica left-to-right
+         *
+         * Esempio:
+         *   (3 + 4, σ) → (7, σ)           [regola delta]
+         *   (3 + (1+1), σ) → (3 + 2, σ)   [congruenza destra]
+         *   ((1+2) + 4, σ) → (3 + 4, σ)   [congruenza sinistra]
          *)
-        | reduce (Syntax.Op (e1,opr,e2),s) = (
-            if (Values.is_value e1 andalso Values.is_value e2) then
-                SOME(Operators.apply_operator (e1, opr, e2), s)
-            else if (Values.is_value e1) then
-                case reduce (e2,s) of
-                    SOME (e2',s') => SOME (Syntax.Op(e1,opr,e2'),s')
-                    | NONE => NONE
-            else
-                case reduce (e1,s) of
-                    SOME (e1',s') => SOME(Syntax.Op(e1',opr,e2),s')
-                    | NONE => NONE
-        )
+        | reduce (Syntax.Op (e1,opr,e2),s) = 
+            raise Fail "TODO: Implementare riduzione Op (operatori binari)"
         
-        (* Riduzione operatore Not (negazione logica unaria)
+        (* =====================================================================
+         * ESERCIZIO: Riduzione operatore Not (negazione logica unaria)
+         * =====================================================================
          * 
-         * Regole:
-         *   1. Se e è valore: applica not (regola delta)
+         * Regole da implementare:
+         *   1. Se e è valore booleano: applica not (regola delta)
+         *      Usa: Operators.apply_not e
          *   2. Altrimenti: riduci e (congruenza)
+         *
+         * Esempio:
+         *   (not true, σ) → (false, σ)     [regola delta]
+         *   (not (1<2), σ) → (not true, σ) [congruenza]
          *)
-        | reduce (Syntax.Not e, s) = (
-            if Values.is_value e then
-                SOME (Operators.apply_not e, s)
-            else
-                case reduce (e, s) of
-                    SOME (e', s') => SOME (Syntax.Not e', s')
-                    | NONE => NONE
-        )
+        | reduce (Syntax.Not e, s) = 
+            raise Fail "TODO: Implementare riduzione Not"
         
         (* Riduzione If-then-else (condizionale)
          * 
