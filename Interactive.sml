@@ -1,4 +1,17 @@
 (* Main.sml - Driver principale che carica tutti i moduli ed esegue l'interprete *)
+(* =====================================================================
+ * BRANCH: did-concurrency
+ * 
+ * Questo branch contiene stub per l'implementazione della concorrenza.
+ * Gli studenti devono completare:
+ *   - SmallStep.sml: reduce per Choice, Parallel, Await
+ *   - TypeChecker.sml: infertype' per Choice, Parallel, Await
+ * 
+ * Concetti chiave:
+ *   - Choice: Scelta non-deterministica (solo UN ramo eseguito)
+ *   - Parallel: Interleaving (scheduling non-deterministico)
+ *   - Await: Sezione critica atomica (mutua esclusione)
+ * ===================================================================== *)
 
 (* Caricamento moduli *)
 load "Int";
@@ -85,22 +98,125 @@ open Comparison;
 
 val _ = TextIO.print("\n");
 val _ = println_colored (bold ^ bright_cyan)   "══════════════════════════════════════════════════";
-val _ = println_colored (bold ^ bright_yellow) "   INTERPRETE SML - CONCORRENZA & SOTTOTIPAGGIO";
+val _ = println_colored (bold ^ bright_yellow) "   INTERPRETE SML - ESERCIZIO CONCORRENZA";
 val _ = println_colored (bold ^ bright_cyan)   "══════════════════════════════════════════════════";
 val _ = TextIO.print("\n");
+val _ = println_colored bright_white "Completa l'implementazione in:";
+val _ = println_colored bright_yellow "  - src/Semantics/SmallStep.sml (reduce per Choice, Parallel, Await)";
+val _ = println_colored bright_yellow "  - src/TypeSystem/TypeChecker.sml (infertype' per Choice, Parallel, Await)";
+val _ = TextIO.print("\n");
+val _ = println_colored bright_white "Semantica chiave:";
+val _ = println_colored bright_cyan "  Choice:   Uno dei due rami, scelto non-deterministicamente";
+val _ = println_colored bright_cyan "  Parallel: Interleaving - un processo per volta fa un passo";
+val _ = println_colored bright_cyan "  Await:    Esecuzione atomica quando guardia vera";
+val _ = TextIO.print("\n");
 
-(* Carica e esegui i test *)
-use "src/Tests/ExampleTests.sml";
-use "src/Tests/BasicTests.sml";
-use "src/Tests/ConcurrencyTests.sml";
-use "src/Tests/SubtypingTests.sml";
-use "src/Tests/RecursionTests.sml";
-use "src/Tests/OperatorsTests.sml";
-use "src/Tests/RefTests.sml";
-use "src/Tests/StoreTypeTests.sml";
+(* ===== TEST PER CONCORRENZA ===== *)
+val _ = println_colored (bold ^ bright_magenta) "\n===== 🧪 TEST CONCORRENZA =====\n";
+
+(* Test 1: Choice semplice - uno dei due rami viene eseguito *)
+val choice_simple = Choice(Skip, Skip);
+val _ = print_colored bright_yellow "\n⚡ Test 1: ";
+val _ = TextIO.print("Choice(Skip, Skip) - atteso Skip\n");
+val _ = (printreduce(choice_simple, []) 
+         handle Fail msg => println_colored bright_red ("  ❌ " ^ msg));
+
+(* Test 2: Parallel semplice - entrambi i processi terminano *)
+val parallel_simple = Parallel(Skip, Skip);
+val _ = print_colored bright_yellow "\n⚡ Test 2: ";
+val _ = TextIO.print("Parallel(Skip, Skip) - atteso Skip\n");
+val _ = (printreduce(parallel_simple, []) 
+         handle Fail msg => println_colored bright_red ("  ❌ " ^ msg));
+
+(* Test 3: Parallel con assegnamenti - interleaving *)
+val x = Loc 0;
+val parallel_assign = Parallel(
+    Assign(x, Integer 1),
+    Assign(x, Integer 2)
+);
+val store3 = [(0, Integer 0)];
+val _ = print_colored bright_yellow "\n⚡ Test 3: ";
+val _ = TextIO.print("Parallel(x:=1, x:=2) - risultato non-deterministico\n");
+val _ = (printreduce(parallel_assign, store3) 
+         handle Fail msg => println_colored bright_red ("  ❌ " ^ msg));
+
+(* Test 4: Choice con diversi risultati *)
+val choice_ops = Choice(
+    Assign(x, Integer 10),
+    Assign(x, Integer 20)
+);
+val store4 = [(0, Integer 0)];
+val _ = print_colored bright_yellow "\n⚡ Test 4: ";
+val _ = TextIO.print("Choice(x:=10, x:=20) - uno dei due\n");
+val _ = (printreduce(choice_ops, store4) 
+         handle Fail msg => println_colored bright_red ("  ❌ " ^ msg));
+
+(* Test 5: Await con guardia vera *)
+val await_true = Await(Boolean true, Skip);
+val _ = print_colored bright_yellow "\n⚡ Test 5: ";
+val _ = TextIO.print("Await(true, Skip) - atteso Skip\n");
+val _ = (printreduce(await_true, []) 
+         handle Fail msg => println_colored bright_red ("  ❌ " ^ msg));
+
+(* Test 6: Await con guardia da valutare *)
+val await_expr = Await(Op(Integer 1, LTEQ, Integer 2), Skip);
+val _ = print_colored bright_yellow "\n⚡ Test 6: ";
+val _ = TextIO.print("Await(1<=2, Skip) - guardia vera, esegue Skip\n");
+val _ = (printreduce(await_expr, []) 
+         handle Fail msg => println_colored bright_red ("  ❌ " ^ msg));
+
+(* Test 7: Await con assegnamento atomico *)
+val y = Loc 1;
+val await_assign = Await(
+    Op(Deref x, EQUAL, Integer 0),
+    Seq(Assign(x, Integer 1), Assign(y, Integer 99))
+);
+val store7 = [(0, Integer 0), (1, Integer 0)];
+val _ = print_colored bright_yellow "\n⚡ Test 7: ";
+val _ = TextIO.print("Await(!x=0, x:=1; y:=99) - esecuzione atomica\n");
+val _ = (printreduce(await_assign, store7) 
+         handle Fail msg => println_colored bright_red ("  ❌ " ^ msg));
+
+(* Test 8: Parallel con sequenza - più passi *)
+val parallel_seq = Parallel(
+    Seq(Assign(x, Integer 1), Assign(x, Integer 2)),
+    Seq(Assign(y, Integer 3), Assign(y, Integer 4))
+);
+val store8 = [(0, Integer 0), (1, Integer 0)];
+val _ = print_colored bright_yellow "\n⚡ Test 8: ";
+val _ = TextIO.print("Parallel((x:=1;x:=2), (y:=3;y:=4)) - interleaving complesso\n");
+val _ = (printreduce(parallel_seq, store8) 
+         handle Fail msg => println_colored bright_red ("  ❌ " ^ msg));
+
+(* Test 9: Tipizzazione - Choice deve avere tipi unit *)
+val choice_typed = Choice(Skip, Skip);
+val _ = print_colored bright_yellow "\n⚡ Test 9: ";
+val _ = TextIO.print("Tipo di Choice(Skip, Skip)\n");
+val _ = (case TypeChecker.infertype(choice_typed) of
+             SOME t => println_colored bright_green ("  ✅ Tipo: " ^ typeToString(t))
+           | NONE => println_colored bright_red "  ❌ Tipo non inferito")
+        handle Fail msg => println_colored bright_red ("  ❌ " ^ msg);
+
+(* Test 10: Tipizzazione - Parallel deve avere tipi unit *)
+val parallel_typed = Parallel(Skip, Assign(x, Integer 1));
+val _ = print_colored bright_yellow "\n⚡ Test 10: ";
+val _ = TextIO.print("Tipo di Parallel(Skip, x:=1)\n");
+val _ = (case TypeChecker.infertype(parallel_typed) of
+             SOME t => println_colored bright_green ("  ✅ Tipo: " ^ typeToString(t))
+           | NONE => println_colored bright_red "  ❌ Tipo non inferito")
+        handle Fail msg => println_colored bright_red ("  ❌ " ^ msg);
+
+(* Test 11: Tipizzazione - Await con tipi corretti *)
+val await_typed = Await(Boolean true, Skip);
+val _ = print_colored bright_yellow "\n⚡ Test 11: ";
+val _ = TextIO.print("Tipo di Await(true, Skip)\n");
+val _ = (case TypeChecker.infertype(await_typed) of
+             SOME t => println_colored bright_green ("  ✅ Tipo: " ^ typeToString(t))
+           | NONE => println_colored bright_red "  ❌ Tipo non inferito")
+        handle Fail msg => println_colored bright_red ("  ❌ " ^ msg);
 
 val _ = TextIO.print("\n\n");
 val _ = println_colored (bold ^ bright_green) "═══════════════════════════════════════════";
-val _ = println_colored (bold ^ bright_green) "   TUTTI I TEST COMPLETATI CON SUCCESSO";
+val _ = println_colored (bold ^ bright_green) "   FINE TEST - Verifica i risultati sopra";
 val _ = println_colored (bold ^ bright_green) "═══════════════════════════════════════════";
 val _ = TextIO.print("\n");

@@ -96,21 +96,39 @@ structure TypeChecker = struct
                 (SOME Types.bool, SOME Types.unit) => SOME Types.unit  (* La condizione deve essere booleana, il corpo deve essere unit *)
                 | _ => NONE  (* Errore di tipo *)
         )
-        | infertype' varGamma locGamma (Syntax.Choice(e1, e2)) = (
-            case (infertype' varGamma locGamma e1, infertype' varGamma locGamma e2) of
-                (SOME Types.unit, SOME Types.unit) => SOME Types.unit  (* Entrambi i rami devono essere unit *)
-                | _ => NONE  (* Errore di tipo *)
-        )
-        | infertype' varGamma locGamma (Syntax.Parallel(e1, e2)) = (
-            case (infertype' varGamma locGamma e1, infertype' varGamma locGamma e2) of
-                (SOME Types.unit, SOME Types.unit) => SOME Types.unit  (* Entrambi i processi devono essere unit, restituisce unit *)
-                | _ => NONE  (* Errore di tipo *)
-        )
-        | infertype' varGamma locGamma (Syntax.Await(e1, e2)) = (
-            case (infertype' varGamma locGamma e1, infertype' varGamma locGamma e2) of
-                (SOME Types.bool, SOME Types.unit) => SOME Types.unit  (* La condizione deve essere booleana, il blocco protetto deve essere unit *)
-                | _ => NONE  (* Errore di tipo *)
-        )
+        (* TODO: ESERCIZIO - Implementare tipizzazione Choice
+         * 
+         * Regola di tipo:
+         *   Γ ⊢ e1 : unit    Γ ⊢ e2 : unit
+         *   ---------------------------------
+         *   Γ ⊢ Choice(e1, e2) : unit
+         * 
+         * Hint: Entrambi i rami devono essere unit (processi concorrenti)
+         *)
+        | infertype' varGamma locGamma (Syntax.Choice(e1, e2)) =
+            raise Fail "TODO: Implementare tipizzazione Choice"
+        (* TODO: ESERCIZIO - Implementare tipizzazione Parallel
+         * 
+         * Regola di tipo:
+         *   Γ ⊢ e1 : unit    Γ ⊢ e2 : unit
+         *   ---------------------------------
+         *   Γ ⊢ Parallel(e1, e2) : unit
+         * 
+         * Hint: Entrambi i processi devono essere unit (comandi)
+         *)
+        | infertype' varGamma locGamma (Syntax.Parallel(e1, e2)) =
+            raise Fail "TODO: Implementare tipizzazione Parallel"
+        (* TODO: ESERCIZIO - Implementare tipizzazione Await
+         * 
+         * Regola di tipo:
+         *   Γ ⊢ e1 : bool    Γ ⊢ e2 : unit
+         *   ---------------------------------
+         *   Γ ⊢ Await(e1, e2) : unit
+         * 
+         * Hint: La guardia deve essere bool, il corpo protetto deve essere unit
+         *)
+        | infertype' varGamma locGamma (Syntax.Await(e1, e2)) =
+            raise Fail "TODO: Implementare tipizzazione Await"
         | infertype' varGamma locGamma (Syntax.Record fields) = (
             (* Controlla ogni tipo di espressione del campo in ordine e raccoglie i tipi in una lista. Assicura che le etichette siano uniche all'interno di questo record. *)
             let

@@ -321,95 +321,69 @@ structure SmallStep = struct
         )
         (* Riduzione Choice (scelta non-deterministica)
          * 
+         * TODO: ESERCIZIO - Implementare la semantica di Choice
+         * 
          * Semantica: Seleziona non-deterministicamente uno dei due rami
          * 
-         * Comportamento:
+         * Comportamento da implementare:
          *   - Se entrambi i rami possono ridursi: scelta casuale (50/50)
          *   - Se solo un ramo può ridursi: seleziona quello
          *   - Se nessun ramo può ridursi: deadlock (NONE)
          * 
-         * Implementazione:
-         *   Usa RandomUtil.rand() per decisione non-deterministica.
-         *   La probabilità può essere modificata per favorire un ramo.
-         * 
-         * Nota Didattica:
-         *   Choice rappresenta NON-DETERMINISMO INTERNO (angelic choice).
-         *   Diverso da parallelismo: qui solo UN ramo viene eseguito.
+         * Hint:
+         *   - Usa reduce(e1, s) e reduce(e2, s) per vedere cosa può ridursi
+         *   - Usa RandomUtil.rand() < 0.5 per scelta casuale
+         *   - Choice rappresenta NON-DETERMINISMO INTERNO (angelic choice)
+         *   - Solo UN ramo viene eseguito, non entrambi
          *)
-        | reduce (Syntax.Choice(e1, e2), s) = (
-            case (reduce(e1, s), reduce(e2, s)) of
-                (SOME(e1', s1'), SOME(e2', s2')) =>
-                    if RandomUtil.rand() < 0.5 then SOME(e1', s1')
-                    else SOME(e2', s2')
-                |(SOME(e1', s1'), NONE) => SOME(e1', s1')
-                |(NONE, SOME(e2', s2')) => SOME(e2', s2')
-                |(NONE, NONE) => NONE
-        )
+        | reduce (Syntax.Choice(e1, e2), s) = 
+            raise Fail "TODO: Implementare riduzione Choice (scelta non-deterministica)"
         
         (* Riduzione Parallel (esecuzione parallela interleaved)
          * 
+         * TODO: ESERCIZIO - Implementare la semantica di Parallel
+         * 
          * Semantica: Interleaving non-deterministico di due processi
          * 
-         * Comportamento:
-         *   - Se un processo è Skip: continua solo con l'altro
-         *   - Se entrambi possono ridursi: scelta non-deterministica
+         * Comportamento da implementare:
+         *   - Se e1 = Skip: ritorna SOME(e2, s)
+         *   - Se e2 = Skip: ritorna SOME(e1, s)
+         *   - Se entrambi possono ridursi: scelta casuale chi fa un passo
          *   - Se solo uno può ridursi: esegui quello
-         *   - Se nessuno può ridursi: deadlock
+         *   - Se nessuno può ridursi: deadlock (NONE)
          * 
-         * Semantica Interleaving:
-         *   In ogni passo, SOLO UN processo fa un passo di riduzione.
-         *   Questo modella concorrenza con scheduling non-deterministico.
+         * Hint:
+         *   - Controlla prima i casi Skip per terminazione
+         *   - Usa Syntax.Parallel(e1', e2) o Syntax.Parallel(e1, e2') per continuare
+         *   - Solo UN processo per volta fa un passo (interleaving)
+         *   - Usa RandomUtil.rand() < 0.5 per scheduling non-deterministico
          *)
-        | reduce (Syntax.Parallel(e1, e2), s) = (
-            case e1 of
-                Syntax.Skip => SOME(e2, s)
-                | _ => (
-                    case e2 of
-                        Syntax.Skip => SOME(e1, s)
-                        | _ => case(reduce(e1, s), reduce(e2, s)) of
-                                    (SOME(e1', s1'), SOME(e2', s2')) =>
-                                        if RandomUtil.rand() < 0.5 then SOME(Syntax.Parallel(e1', e2), s1')
-                                        else SOME(Syntax.Parallel(e1, e2'), s2')
-                                    |(SOME(e1', s1'), NONE) => SOME(Syntax.Parallel(e1', e2), s1')
-                                    |(NONE, SOME(e2', s2')) => SOME(Syntax.Parallel(e1, e2'), s2')
-                                    |(NONE, NONE) => NONE
-                )
-        )
+        | reduce (Syntax.Parallel(e1, e2), s) = 
+            raise Fail "TODO: Implementare riduzione Parallel (interleaving)"
         
         (* Riduzione Await (sezione critica condizionale)
+         * 
+         * TODO: ESERCIZIO - Implementare la semantica di Await
          * 
          * Semantica: Await e1 protect e2 end
          *   - Busy-waiting finché e1 non diventa true
          *   - Quando e1 = true, esegue e2 ATOMICAMENTE
          * 
-         * Comportamento:
+         * Comportamento da implementare:
          *   1. Valuta completamente e1 fino a valore booleano
-         *   2. Se true: valuta completamente e2 atomicamente
-         *   3. Se false: riprova (busy waiting)
+         *   2. Se true: valuta completamente e2 atomicamente (tutto in un passo!)
+         *   3. Se false: riprova (ritorna lo stesso Await)
          * 
-         * Atomicità:
-         *   L'intera valutazione di e2 avviene in UN SOLO PASSO di reduce.
-         *   Nessun altro processo può interleave durante l'esecuzione di e2.
-         *   Garantisce proprietà di mutua esclusione.
+         * Hint per ATOMICITA':
+         *   - Definisci una funzione locale evaluate che riduce fino a NONE
+         *   - Usa: fun evaluate(e, s) = case reduce(e, s) of ...
+         *   - L'atomicità è garantita eseguendo evaluate DENTRO un singolo reduce
+         *   - Nessun altro processo può interleave durante evaluate
          * 
-         * Funzione evaluate locale:
-         *   Valuta espressione fino a forma normale (helper per atomicità)
+         * Nota: Questo implementa mutua esclusione per sezioni critiche
          *)
         | reduce(Syntax.Await(e1, e2), s) =
-            let fun evaluate(e, s) = case reduce(e, s) of
-                                        NONE => (e, s)
-                                        | SOME(e', s') => evaluate(e', s')
-            in (
-                case evaluate(e1, s) of
-                    (Syntax.Boolean true, s') => (
-                        case evaluate(e2, s') of
-                            (Syntax.Skip, s'') => SOME(Syntax.Skip, s'')
-                            | _ => SOME(Syntax.Await(e1, e2), s)
-                    )
-                    | (Syntax.Boolean false, s') => SOME(Syntax.Await(e1, e2), s)
-                    | _ => NONE
-            )
-            end
+            raise Fail "TODO: Implementare riduzione Await (sezione critica atomica)"
         (* Riduzione Var (variabile libera)
         *
         * Semantica: Le variabili libere non si riducono autonomamente.
