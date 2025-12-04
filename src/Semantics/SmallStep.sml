@@ -499,54 +499,35 @@ structure SmallStep = struct
                     | NONE => NONE
             )
         )       
-        (* Riduzione App (applicazione funzione Call-by-Value)
+        (* =====================================================================
+         * ESERCIZIO: Riduzione App (applicazione funzione Call-by-Value)
+         * =====================================================================
          * 
          * Semantica: Applicazione strict con valutazione eager dell'argomento
          * 
-         * Regole:
-         *   check_and_apply_fn_value gestisce type check e sostituzione
-         *   ----------------------------------------------------------
-         *   ((fn x:T.body) v, σ) → ([v/x]body, σ')
+         * Regole da implementare:
+         *   ((fn x:T.body) v, σ) → ([v/x]body, σ)   [beta-reduction]
          *   
-         *   v1 è valore, (e2, σ) → (e2', σ')
+         *   v1 è valore, (e2, σ) → (e2', σ')       [congruenza argomento]
          *   -----------------------------------------
          *   (v1 e2, σ) → (v1 e2', σ')
          *   
-         *   (e1, σ) → (e1', σ')
+         *   (e1, σ) → (e1', σ')                    [congruenza funzione]
          *   -----------------------------------------
          *   (e1 e2, σ) → (e1' e2, σ')
          * 
-         * Comportamento Call-by-Value:
-         *   1. Se e1 = (fn x:T.body) e e2 è valore:
-         *      - Type check: verifica v2 compatibile con T
-         *      - Cast se necessario: v2' = cast(T, v2)
-         *      - Sostituzione: [v2'/x]body
-         *   2. Se e1 è valore ma e2 non lo è: riduci e2
-         *   3. Altrimenti: riduci e1
+         * Suggerimenti:
+         *   - Pattern match su e1 per verificare se è Syntax.Fn (x, t, body)
+         *   - Se e1 è una funzione e e2 è valore:
+         *     * Usa Casts.check_and_apply_fn_value per type check e sostituzione
+         *   - Se e1 è una funzione ma e2 non è valore: riduci e2
+         *   - Altrimenti: riduci e1
          * 
          * Ordine CBV:
          *   Funzione valutata prima, poi argomento, poi applicazione.
-         * 
-         * Nota:
-         *   check_and_apply_fn_value gestisce type checking e
-         *   restituisce SOME (body_sostituito, store) se OK
          *)
-        | reduce (Syntax.App (e1, e2), s) = (
-            case e1 of
-                Syntax.Fn (x, t, body) =>
-                    if Values.is_value e2 then 
-                        Casts.check_and_apply_fn_value (Syntax.Fn (x, t, body), e2, s)
-                    else (
-                        case reduce (e2, s) of 
-                            SOME (e2', s') => SOME (Syntax.App (Syntax.Fn (x, t, body), e2'), s') 
-                            | NONE => NONE
-                    )
-                | _ => (
-                    case reduce (e1, s) of
-                        SOME (e1', s') => SOME (Syntax.App (e1', e2), s')
-                        | NONE => NONE
-                    )
-        )
+        | reduce (Syntax.App (e1, e2), s) = 
+            raise Fail "TODO: Implementare riduzione App"
         
         (* Riduzione AppCBN (applicazione Call-by-Name)
          * 
@@ -673,11 +654,13 @@ structure SmallStep = struct
                 )
         )
         
-        (* Riduzione Let (let binding Call-by-Value)
+        (* =====================================================================
+         * ESERCIZIO: Riduzione Let (let binding Call-by-Value)
+         * =====================================================================
          * 
          * Semantica: Valutazione eager del binding, poi sostituzione
          * 
-         * Regole:
+         * Regole da implementare:
          *   v1 è valore, vcast = cast(t, v1)
          *   ---------------------------------------------
          *   (let x:t = v1 in e2, σ) → ([vcast/x]e2, σ)
@@ -686,30 +669,17 @@ structure SmallStep = struct
          *   ---------------------------------------------
          *   (let x:t = e1 in e2, σ) → (let x:t = e1' in e2, σ')
          * 
-         * Comportamento Call-by-Value:
-         *   1. Se e1 è valore:
-         *      - Cast v1 al tipo annotato t
-         *      - Sostituisce vcast in e2: [vcast/x]e2
-         *   2. Altrimenti: riduci e1 (congruenza)
-         * 
-         * Type Safety:
-         *   Il cast garantisce che il valore sostituito rispetti
-         *   il tipo dichiarato 't', preservando type safety.
+         * Suggerimenti:
+         *   - Se e1 è valore:
+         *     * Usa Casts.value_cast_to_type (t, e1) per castare al tipo annotato
+         *     * Usa Substitution.subst vcast x e2 per sostituire
+         *   - Se e1 non è valore: riducilo (congruenza)
          * 
          * Ordine CBV:
          *   e1 completamente valutato PRIMA della sostituzione in e2.
          *)
         | reduce (Syntax.Let (x, t, e1, e2), s) =
-            if Values.is_value e1 then
-                let
-                    val vcast = Casts.value_cast_to_type (t, e1)
-                in SOME (Substitution.subst vcast x e2, s) end
-            else
-                (
-                    case reduce (e1, s) of
-                        SOME (e1', s') => SOME (Syntax.Let (x, t, e1', e2), s')
-                        | NONE => NONE
-                )
+            raise Fail "TODO: Implementare riduzione Let"
         
         (* Riduzione LetCBN (let binding Call-by-Name)
          * 

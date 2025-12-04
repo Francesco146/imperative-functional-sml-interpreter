@@ -148,20 +148,41 @@ structure TypeChecker = struct
         )
         | infertype' varGamma locGamma (Syntax.Var x) = 
             Store.lookup (varGamma, x) (* Cerca il tipo della variabile nell'ambiente delle variabili *)
-        | infertype' varGamma locGamma (Syntax.Fn (x, t, e)) = (
-            case infertype' ((x, t)::varGamma) locGamma e of
-                SOME t' => SOME (Types.Arrow (t, t'))  (* La funzione ha tipo T -> T' *)
-                | NONE => NONE
-        )
-        | infertype' varGamma locGamma (Syntax.App (e1, e2)) = (
-            case (infertype' varGamma locGamma e1, infertype' varGamma locGamma e2) of
-                (SOME (Types.Arrow (tArg, tRes)), SOME t2) => if Subtyping.subtype t2 tArg then SOME tRes else
-                    (raise Fail ("Errore di tipo nell'applicazione: atteso argomento di tipo " ^ (PrintType.type_to_string tArg) ^
-                                ", ma ottenuto " ^ (PrintType.type_to_string t2)))
-                | (SOME t1, SOME t2) =>
-                    (raise Fail ("Errore di tipo nell'applicazione: attesa una funzione ma ottenuto " ^ (PrintType.type_to_string t1)))
-                | _ => NONE
-        )
+        (* =====================================================================
+         * ESERCIZIO: Tipizzazione Fn (funzione lambda)
+         * =====================================================================
+         * 
+         * Regola di tipo:
+         *   Γ, x:T ⊢ e : T'
+         *   -----------------------
+         *   Γ ⊢ fn x:T => e : T -> T'
+         * 
+         * Suggerimenti:
+         *   - Estendi l'ambiente varGamma con (x, t)
+         *   - Inferisci il tipo del corpo e con l'ambiente esteso
+         *   - Se il corpo ha tipo t', restituisci Types.Arrow (t, t')
+         *   - t è il tipo del parametro (già annotato nella sintassi)
+         *)
+        | infertype' varGamma locGamma (Syntax.Fn (x, t, e)) = 
+            raise Fail "TODO: Implementare tipizzazione Fn"
+        (* =====================================================================
+         * ESERCIZIO: Tipizzazione App (applicazione funzione)
+         * =====================================================================
+         * 
+         * Regola di tipo:
+         *   Γ ⊢ e1 : T1 -> T2   Γ ⊢ e2 : T1'   T1' <: T1
+         *   ------------------------------------------------
+         *   Γ ⊢ e1 e2 : T2
+         * 
+         * Suggerimenti:
+         *   - Inferisci il tipo di e1, deve essere Types.Arrow (tArg, tRes)
+         *   - Inferisci il tipo di e2 (t2)
+         *   - Verifica che t2 sia sottotipo di tArg: Subtyping.subtype t2 tArg
+         *   - Se ok, il risultato ha tipo tRes
+         *   - Altrimenti solleva Fail con messaggio di errore
+         *)
+        | infertype' varGamma locGamma (Syntax.App (e1, e2)) = 
+            raise Fail "TODO: Implementare tipizzazione App"
         | infertype' varGamma locGamma (Syntax.AppCBN (e1, e2)) = (
             (* Call-by-name: si usa il tipo statico dell'argomento non valutato *)
             case (infertype' varGamma locGamma e1, infertype' varGamma locGamma e2) of
@@ -183,15 +204,23 @@ structure TypeChecker = struct
                     else NONE
                 | NONE => NONE
         )
-        | infertype' varGamma locGamma (Syntax.Let (x, t, e1, e2)) = (
-            case infertype' varGamma locGamma e1 of
-                SOME t1 => 
-                    if t = t1 then
-                        infertype' ((x, t)::varGamma) locGamma e2
-                    else
-                        NONE
-                | NONE => NONE
-        )
+        (* =====================================================================
+         * ESERCIZIO: Tipizzazione Let (let binding)
+         * =====================================================================
+         * 
+         * Regola di tipo:
+         *   Γ ⊢ e1 : T   Γ, x:T ⊢ e2 : T'
+         *   --------------------------------
+         *   Γ ⊢ let x:T = e1 in e2 : T'
+         * 
+         * Suggerimenti:
+         *   - Inferisci il tipo di e1 (t1)
+         *   - Verifica che t1 sia uguale al tipo annotato t
+         *   - Estendi l'ambiente con (x, t) e inferisci il tipo di e2
+         *   - Il risultato è il tipo di e2
+         *)
+        | infertype' varGamma locGamma (Syntax.Let (x, t, e1, e2)) = 
+            raise Fail "TODO: Implementare tipizzazione Let"
         | infertype' varGamma locGamma (Syntax.LetCBN (x, t, e1, e2)) = (
             (* LetCBN: accettiamo il tipo statico dell'espressione legata e proseguiamo *)
             case infertype' varGamma locGamma e1 of
