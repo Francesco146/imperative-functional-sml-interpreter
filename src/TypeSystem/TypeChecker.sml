@@ -198,26 +198,44 @@ structure TypeChecker = struct
                 SOME t1 => if t = t1 then infertype' ((x, t)::varGamma) locGamma e2 else NONE
                 | NONE => NONE
         )
-        (* Tipizzazione Fixpoint: (T-Fix)
-           Se e : (T1 -> T2) -> (T1 -> T2) allora fix e : T1 -> T2
-           Supportiamo sia Fix che FixV, e trattiamo anche Rec/RecV come zucchero sintattico per Fix/FixV.
-        *)
-        | infertype' varGamma locGamma (Syntax.Fix e) = (
-            case infertype' varGamma locGamma e of
-                SOME (Types.Arrow (Types.Arrow (t1,t2), Types.Arrow (t1',t2'))) => 
-                    if t1 = t1' andalso t2 = t2' then 
-                        SOME (Types.Arrow (t1,t2)) 
-                    else NONE
-                | _ => NONE
-        )
-        | infertype' varGamma locGamma (Syntax.FixV e) = (
-            case infertype' varGamma locGamma e of
-                SOME (Types.Arrow (Types.Arrow (t1,t2), Types.Arrow (t1',t2'))) => 
-                    if t1 = t1' andalso t2 = t2' then 
-                        SOME (Types.Arrow (t1,t2)) 
-                    else NONE
-                | _ => NONE
-        )
+        (* =====================================================================
+         * ESERCIZIO: Tipizzazione Fix (fixpoint)
+         * =====================================================================
+         * 
+         * Regola di tipo (T-Fix):
+         *   Γ ⊢ e : (T1 -> T2) -> (T1 -> T2)
+         *   ------------------------------------
+         *   Γ ⊢ fix e : T1 -> T2
+         * 
+         * Suggerimenti:
+         *   - Inferisci il tipo di e
+         *   - Deve essere della forma Arrow(Arrow(t1,t2), Arrow(t1',t2'))
+         *   - Verifica che t1 = t1' e t2 = t2' (stesso tipo freccia)
+         *   - Se ok, restituisci SOME (Types.Arrow(t1, t2))
+         *   - Altrimenti NONE
+         * 
+         * Intuizione:
+         *   fix prende una funzione che "migliora" un'approssimazione
+         *   e restituisce il punto fisso (la funzione ricorsiva completa)
+         *)
+        | infertype' varGamma locGamma (Syntax.Fix e) = 
+            raise Fail "TODO: Implementare tipizzazione Fix"
+        (* =====================================================================
+         * ESERCIZIO: Tipizzazione FixV (fixpoint CBV-safe)
+         * =====================================================================
+         * 
+         * Regola di tipo (identica a Fix):
+         *   Γ ⊢ e : (T1 -> T2) -> (T1 -> T2)
+         *   ------------------------------------
+         *   Γ ⊢ fixv e : T1 -> T2
+         * 
+         * Suggerimenti:
+         *   - Stessa logica di Fix
+         *   - La differenza tra Fix e FixV è solo a runtime
+         *     (CBN vs CBV), non nel tipo
+         *)
+        | infertype' varGamma locGamma (Syntax.FixV e) = 
+            raise Fail "TODO: Implementare tipizzazione FixV"
         | infertype' varGamma locGamma (Syntax.Loc l) = (
             case Store.lookup (locGamma, l) of
                 SOME t => SOME t

@@ -741,42 +741,41 @@ structure SmallStep = struct
         | reduce (Syntax.LetCBN (x, t, e1, e2), s) =
             SOME (Substitution.subst e1 x e2, s)
         
-        (* Riduzione Fix (fixpoint per ricorsione generale)
+        (* =====================================================================
+         * ESERCIZIO: Riduzione Fix (fixpoint per ricorsione generale)
+         * =====================================================================
          * 
          * Semantica: Unfolding call-by-name del punto fisso
          * 
-         * Regola di espansione:
+         * Regola di espansione da implementare:
          *   fix e  →  e (fix e)  [usando AppCBN]
          * 
-         * Comportamento:
-         *   - Espande fix in applicazione di e a se stesso
-         *   - Usa AppCBN per evitare valutazione immediata di (fix e)
-         *   - (fix e) sostituito SENZA valutare (lazy)
+         * Suggerimenti:
+         *   - Costruisci Syntax.AppCBN (e, Syntax.Fix e)
+         *   - Usa AppCBN (non App!) per evitare valutazione immediata
+         *   - Restituisci SOME con l'espressione trasformata
          * 
          * Perché AppCBN:
          *   Se usassimo App (CBV), (fix e) verrebbe valutato prima
          *   dell'applicazione, causando espansione infinita immediata.
          *   AppCBN ritarda la valutazione permettendo terminazione.
          * 
-         * Esempio Classico (Fattoriale):
+         * Esempio (Fattoriale):
          *   fix (fn f => fn n => if n=0 then 1 else n * f(n-1))
          *   → (fn f => ...) (fix (fn f => ...))
-         *   Espansione lazy avviene solo quando f è chiamato.
-         * 
-         * Requisiti:
-         *   - e deve valutare a funzione (fn x:T.body)
-         *   - Tipo tipicamente (T->T) -> (T->T)
+         *   L'espansione lazy avviene solo quando f è chiamato.
          *)
-        | reduce (Syntax.Fix e, s) = (
-            SOME (Syntax.AppCBN (e, Syntax.Fix e), s)
-        )
+        | reduce (Syntax.Fix e, s) = 
+            raise Fail "TODO: Implementare riduzione Fix"
         
-        (* Riduzione FixV (fixpoint value-safe per CBV)
+        (* =====================================================================
+         * ESERCIZIO: Riduzione FixV (fixpoint value-safe per CBV)
+         * =====================================================================
          * 
          * Semantica: Unfolding CBV-safe con wrapper protettivo
          * 
-         * Regole:
-         *   e = fn g:(T1->T2). body, argT = T1
+         * Regole da implementare:
+         *   e = fn g:(T1->T2). body
          *   wrapper = fn z:T1. (fixv e) z
          *   ------------------------------------------
          *   (fixv e, σ) → (e wrapper, σ)
@@ -785,13 +784,11 @@ structure SmallStep = struct
          *   ------------------------------------------
          *   (fixv e, σ) → (fixv e', σ')
          * 
-         * Comportamento:
-         *   1. Se e = (fn g:(T1->T2).body):
-         *      - Estrae tipo parametro T1 da Arrow type
-         *      - Crea wrapper: fn z:T1. (fixv e) z
-         *      - Applica: e wrapper (usa App CBV standard)
-         *   2. Se e è valore ma non funzione tipata: Fail
-         *   3. Se e non è valore: riduci e (congruenza)
+         * Suggerimenti:
+         *   - Pattern match su e per verificare se è Syntax.Fn (_, Types.Arrow(argT,resT), _)
+         *   - Usa Fixpoint.create_fixpoint_wrapper per creare il wrapper
+         *   - Applica e al wrapper con Syntax.App (e, wrapper)
+         *   - Se e non è valore: riducilo (congruenza)
          * 
          * Perché Wrapper:
          *   In CBV, fix e → e (fix e) causerebbe valutazione immediata
@@ -802,38 +799,9 @@ structure SmallStep = struct
          *   fixv e → e (fn z. (fixv e) z)
          *   Quando la funzione ricorsiva chiama se stessa (z applicato),
          *   (fixv e) viene espanso nuovamente, creando ricorsione lazy.
-         * 
-         * Differenza vs Fix:
-         *   - Fix: usa AppCBN (lazy)
-         *   - FixV: usa wrapper + App (CBV-safe)
-         *   - Entrambi supportano ricorsione ma con strategie diverse
-         * 
-         * Requisiti Tipo:
-         *   e deve avere tipo (T1->T2) -> (T1->T2) dove:
-         *   - T1 è tipo del parametro ricorsivo
-         *   - T2 è tipo del risultato
-         * 
-         * Solleva:
-         *   Fail se e è valore ma non funzione con tipo Arrow corretto
          *)
-        | reduce (Syntax.FixV e, s) = (
-            case e of
-                Syntax.Fn (_, Types.Arrow (argT, resT), _) =>
-                    let
-                        val wrapper = Fixpoint.create_fixpoint_wrapper (Syntax.FixV e) argT
-                    in
-                        SOME (Syntax.App (e, wrapper), s)
-                    end
-                | _ => (
-                    if Values.is_value e then
-                        raise Fail "Runtime: fixv si aspetta una funzione il cui parametro ha tipo freccia"
-                    else (
-                        case reduce (e, s) of
-                            SOME (e', s') => SOME (Syntax.FixV e', s')
-                          | NONE => NONE
-                    )
-                )
-        )
+        | reduce (Syntax.FixV e, s) = 
+            raise Fail "TODO: Implementare riduzione FixV"
 
     (* Zucchero sintattico: Rec/RecV espandono a Fix/FixV
      * 
