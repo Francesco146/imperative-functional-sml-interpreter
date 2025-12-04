@@ -33,7 +33,9 @@
 
 structure Subtyping = struct
     
-    (* Verifica relazione di sottotipo tra due tipi
+    (* =========================================================================
+     * ESERCIZIO: Verifica relazione di sottotipo tra due tipi
+     * =========================================================================
      * 
      * Scopo: Determinare se t1 è sottotipo di t2 (notazione: t1 <: t2)
      * 
@@ -42,41 +44,42 @@ structure Subtyping = struct
      *   - t2: Potenziale supertipo
      * Restituisce: true se t1 <: t2, false altrimenti
      * 
-     * Comportamento:
-     *   - Tipi base: sottotipi solo di se stessi
-     *   - Arrow: controvarianza parametri, covarianza risultati
-     *   - Record: width/depth/permutation subtyping
-     *   - Riflessiva: t <: t per ogni t
-     *   - Transitiva: implementata ricorsivamente
+     * Regole da implementare:
+     * 
+     * 1. RIFLESSIVITÀ: t <: t per ogni tipo t
+     *    Suggerimento: if t1 = t2 then true
+     * 
+     * 2. TIPI BASE: int <: int, bool <: bool, unit <: unit
+     *    (gestito dalla riflessività)
+     * 
+     * 3. FUNZIONI (Arrow): T1' -> T2' <: T1 -> T2 se:
+     *    - T1 <: T1' (CONTROVARIANZA sugli argomenti - nota l'inversione!)
+     *    - T2' <: T2 (COVARIANZA sui risultati)
+     *    
+     *    Esempio: (Animal -> Cat) <: (Cat -> Animal)
+     *    Perché? Una funzione che accetta qualsiasi Animal e restituisce Cat
+     *    può essere usata dove ci si aspetta una che accetta Cat e restituisce Animal.
+     * 
+     * 4. RECORD: {l1:T1, ..., ln:Tn, ...} <: {l1:T1', ..., lm:Tm'}  se:
+     *    - Width subtyping: n >= m (il sottotipo può avere PIÙ campi)
+     *    - Depth subtyping: per ogni campo li nel supertipo, Ti <: Ti'
+     *    - Permutation: l'ordine dei campi non conta
+     *    
+     *    Esempio: {x:int, y:int, z:int} <: {x:int, y:int}
+     *    Perché? Un record con più campi può essere usato dove ne servono meno.
+     * 
+     * Suggerimenti per l'implementazione:
+     *   - Prima controlla la riflessività (t1 = t2)
+     *   - Poi pattern match sui tipi:
+     *     * (Types.int, Types.int) => true
+     *     * (Types.bool, Types.bool) => true
+     *     * (Types.unit, Types.unit) => true
+     *     * (Types.Arrow(a1,r1), Types.Arrow(a2,r2)) => 
+     *         subtype a2 a1 andalso subtype r1 r2  (nota inversione!)
+     *     * (Types.RecordType f1, Types.RecordType f2) => 
+     *         per ogni (l,t2) in f2, esiste (l,t1) in f1 con subtype t1 t2
+     *     * (_, _) => false
      *)
     fun subtype t1 t2 =
-            (* Helper: cerca tipo di un campo per etichetta in lista campi record *)
-            let fun find_type [] lab = NONE
-                    | find_type ((l,t)::rest) lab = if l = lab then SOME t else find_type rest lab
-                    (* Per la sottotipizzazione dei record seguiamo le regole width/depth/perm:
-                        un tipo record R1 è sottotipo di R2 se R1 contiene almeno tutti i campi richiesti da R2
-                        (regola di "width") e, per ogni campo richiesto, il tipo del campo in R1 è sottotipo del tipo
-                        corrispondente in R2 (regola di "depth"). L'ordine delle etichette non è rilevante perché
-                        confrontiamo i campi per etichetta (permutazione). In pratica: un record "più ricco"
-                        (con più campi) è considerato sottotipo di uno "più povero" se soddisfa i campi richiesti.
-                    *)
-                fun record_depth_width_covariant fields1 fields2 =
-                    let fun check [] = true
-                        | check ((l,t2)::rest) = (
-                            case find_type fields1 l of
-                                SOME t1 => (subtype t1 t2) andalso check rest
-                                | NONE => false)
-                    in check fields2 end
-                fun rec_sub f1 f2 = record_depth_width_covariant f1 f2
-                (* uguaglianza strutturale per i tipi, tranne che utilizziamo il sottotipo in modo ricorsivo *)
-                fun aux (Types.int, Types.int) = true
-                    | aux (Types.bool, Types.bool) = true
-                    | aux (Types.unit, Types.unit) = true
-                    | aux (Types.Arrow(t1a, t1r), Types.Arrow(t2a, t2r)) = (subtype t2a t1a) andalso (subtype t1r t2r)
-                    | aux (Types.RecordType f1, Types.RecordType f2) = rec_sub f1 f2
-                    | aux (_, _) = false
-            in
-                if t1 = t2 then true
-                else aux (t1, t2)
-            end
+        raise Fail "TODO: Implementare relazione di sottotipo"
 end;
