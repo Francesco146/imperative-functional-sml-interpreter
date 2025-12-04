@@ -180,80 +180,63 @@ structure SmallStep = struct
                 )
         )
         
-        (* Riduzione Deref (dereferenziamento locazione)
+        (* =====================================================================
+         * ESERCIZIO: Riduzione Deref (dereferenziamento locazione)
+         * =====================================================================
          * 
          * Semantica: Lettura del valore memorizzato in una locazione
          * 
-         * Regola:
-         *   σ(l) = n
+         * Regole da implementare:
+         *   σ(l) = v
          *   --------------------
-         *   (!l, σ) → (n, σ)
+         *   (!l, σ) → (v, σ)
+         *
+         *   (e, σ) → (e', σ')
+         *   --------------------
+         *   (!e, σ) → (!e', σ')   [congruenza]
          * 
-         * Comportamento:
-         *   - Deref è già completamente valutato (non ha sottoespressioni)
-         *   - Lookup immediato nello store
-         *   - Restituisce il valore associato alla locazione
-         *   - Store rimane invariato (operazione read-only)
+         * Suggerimenti:
+         *   - Prima verifica se e è un valore (Values.is_value e)
+         *   - Se e = Syntax.Loc l, usa Store.lookup (s, l) per leggere
+         *   - Store.lookup restituisce SOME v se la locazione esiste
+         *   - Se e non è valore, riducilo ricorsivamente
+         *   - Lo store rimane invariato (operazione read-only)
          * 
          * Solleva: Fail se locazione non definita nello store
          *)
-        | reduce (Syntax.Deref e,s) = (
-            if Values.is_value e then (
-                case e of
-                    Syntax.Loc l => (case Store.lookup (s,l) of SOME v => SOME(v,s) | NONE => raise Fail ("Locazione non definita: " ^ l))
-                    | _ => raise Fail ("Dereferenziazione su valore non-loc: " ^ PrintExpr.printexp e)
-            ) else (
-                case reduce (e,s) of
-                    SOME (e',s') => SOME (Syntax.Deref e', s')
-                    | NONE => NONE
-            )
-        )
+        | reduce (Syntax.Deref e,s) = 
+            raise Fail "TODO: Implementare riduzione Deref"
         
-        (* Riduzione Assign (assegnamento)
+        (* =====================================================================
+         * ESERCIZIO: Riduzione Assign (assegnamento)
+         * =====================================================================
          * 
          * Semantica: Modifica del valore in una locazione dello store
          * 
-         * Regole:
-         *   σ' = σ[l ↦ n]
+         * Regole da implementare:
+         *   σ' = σ[l ↦ v]
          *   ------------------------------
-         *   (l := n, σ) → (skip, σ')
+         *   (l := v, σ) → (skip, σ')
          *   
-         *   (e, σ) → (e', σ')
+         *   (e2, σ) → (e2', σ')              [congruenza su e2]
          *   ------------------------------
-         *   (l := e, σ) → (l := e', σ')
+         *   (l := e2, σ) → (l := e2', σ')
+         *
+         *   (e1, σ) → (e1', σ')              [congruenza su e1]
+         *   ------------------------------
+         *   (e1 := e2, σ) → (e1' := e2, σ')
          * 
-         * Comportamento:
-         *   1. Se e è valore intero: aggiorna store e restituisce Skip
-         *   2. Altrimenti: riduci e (congruenza)
+         * Suggerimenti:
+         *   - Prima verifica se e1 è un valore (deve essere Loc l)
+         *   - Se e1 = Loc l e e2 è valore: aggiorna store con Store.update
+         *   - Store.update restituisce SOME s' se aggiornamento ok
+         *   - L'assegnamento completato diventa Syntax.Skip
+         *   - Ordine di valutazione: prima e1 (left), poi e2 (right)
          * 
-         * Nota:
-         *   Può contenere valori generici; l'assegnamento accetta
-         *   qualsiasi valore runtime (Integer, Boolean, Skip, Fn, Record, ...).
-         *   L'assegnamento completato diventa Skip.
-         * 
-         * Solleva: Fail se locazione non aggiornabile o tipo errato
+         * Solleva: Fail se locazione non aggiornabile
          *)
-        | reduce (Syntax.Assign (e1,e2),s) = (
-            if Values.is_value e1 then (
-                case e1 of
-                    Syntax.Loc l => (
-                        if Values.is_value e2 then (
-                            case Store.update (s, (l, e2)) of
-                                SOME s' => SOME(Syntax.Skip, s')
-                                | NONE => raise Fail ("Impossibile aggiornare la locazione: " ^ l)
-                        ) else (
-                            case reduce (e2, s) of
-                                SOME (e2', s') => SOME (Syntax.Assign (e1, e2'), s')
-                                | NONE => NONE
-                        )
-                    )
-                    | _ => raise Fail ("Assegnamento su non-loc: " ^ PrintExpr.printexp e1)
-            ) else (
-                case reduce (e1, s) of
-                    SOME (e1', s') => SOME (Syntax.Assign (e1', e2), s')
-                    | NONE => NONE
-            )
-        )
+        | reduce (Syntax.Assign (e1,e2),s) = 
+            raise Fail "TODO: Implementare riduzione Assign"
         
         (* Riduzione While (ciclo iterativo)
          * 
@@ -468,37 +451,34 @@ structure SmallStep = struct
                 | NONE => NONE
             )
         )
-        (* Riduzione Ref (allocazione in memoria)
+        (* =====================================================================
+         * ESERCIZIO: Riduzione Ref (allocazione in memoria)
+         * =====================================================================
          *
          * Semantica: L'operatore `ref e` alloca una nuova locazione nello
-         * store e vi memorizza il valore risultante dalla valutazione di
-         * `e`. In small-step l'allocazione avviene in due casi distinti:
-         * - Congruenza: se `e` non è ancora un valore, si riduce `e`.
-         * - Allocazione: se `e` è un valore `v`, si genera una locazione
-         *   fresca `l`, si aggiorna lo store con la coppia `(l, v)` e si
-         *   restituisce la locazione `Loc l` come risultato della riduzione.
+         * store e vi memorizza il valore risultante dalla valutazione di `e`.
          *
-         * Regole (semplificate):
-         *   (ref v, σ) → (loc l, σ[l ↦ v])   se v è valore e l fresh
-         *   (ref e, σ) → (ref e', σ')       se (e, σ) → (e', σ')
+         * Regole da implementare:
+         *   l = fresh()   σ' = σ[l ↦ v]
+         *   --------------------------------
+         *   (ref v, σ) → (loc l, σ')       [se v è valore]
+         *
+         *   (e, σ) → (e', σ')
+         *   --------------------------------
+         *   (ref e, σ) → (ref e', σ')      [congruenza]
+         *
+         * Suggerimenti:
+         *   - Se e è valore: genera nuova locazione con Location.fresh_loc()
+         *   - Aggiungi la coppia (l, e) allo store: (l, e)::s
+         *   - Restituisci Syntax.Loc l come risultato
+         *   - Se e non è valore: riducilo ricorsivamente
          *
          * Note:
-         * - `Location.fresh_loc` fornisce una locazione unica non presente
-         *   nello store corrente.
-         * - Lo store viene aggiornato restituendo una nuova versione
-         *   rappresentata qui come lista di associazioni `(l,v)::s`.
-         * - Fallimenti nell'aggiornamento dello store sono segnalati con
-         *   `Fail` (caso non previsto nell'implementazione attuale).
+         *   - `Location.fresh_loc` fornisce una locazione unica
+         *   - Lo store viene aggiornato come lista di associazioni
          *)
-        | reduce (Syntax.Ref e, s) = (
-            if Values.is_value e then (
-                let val l = Location.fresh_loc () in SOME (Syntax.Loc l, (l, e)::s) end
-            ) else (
-                case reduce (e, s) of
-                    SOME (e', s') => SOME (Syntax.Ref e', s')
-                    | NONE => NONE
-            )
-        )       
+        | reduce (Syntax.Ref e, s) = 
+            raise Fail "TODO: Implementare riduzione Ref"       
         (* Riduzione App (applicazione funzione Call-by-Value)
          * 
          * Semantica: Applicazione strict con valutazione eager dell'argomento

@@ -75,16 +75,42 @@ structure TypeChecker = struct
                 (SOME Types.bool, SOME t2, SOME t3) => (if t2 = t3 then SOME t2 else NONE)  (* La condizione deve essere booleana, i rami devono avere lo stesso tipo *)
                 | _ => NONE  (* Errore di tipo *)
         )
-        | infertype' varGamma locGamma (Syntax.Deref e) = (
-            case e of
-                Syntax.Loc l => (case Store.lookup (locGamma,l) of SOME (Types.Ref t) => SOME t | SOME _ => NONE | NONE => NONE)
-                | _ => (case infertype' varGamma locGamma e of SOME (Types.Ref t) => SOME t | _ => NONE)
-        )
-        | infertype' varGamma locGamma (Syntax.Assign (e1,e2)) = (
-            case e1 of
-                Syntax.Loc l => (case (Store.lookup (locGamma,l), infertype' varGamma locGamma e2) of (SOME (Types.Ref t), SOME t2) => (if Subtyping.subtype t2 t then SOME Types.unit else NONE) | _ => NONE)
-                | _ => (case (infertype' varGamma locGamma e1, infertype' varGamma locGamma e2) of (SOME (Types.Ref t), SOME t2) => (if Subtyping.subtype t2 t then SOME Types.unit else NONE) | _ => NONE)
-        )
+        (* =====================================================================
+         * ESERCIZIO: Tipizzazione Deref (dereferenziamento)
+         * =====================================================================
+         * 
+         * Regola di tipo:
+         *   Γ ⊢ e : ref T
+         *   ---------------
+         *   Γ ⊢ !e : T
+         * 
+         * Suggerimenti:
+         *   - Se e = Syntax.Loc l, cerca il tipo in locGamma con Store.lookup
+         *   - Il tipo della locazione deve essere Types.Ref t
+         *   - Restituisci il tipo contenuto t (non ref t)
+         *   - Se e non è una locazione, inferisci il suo tipo e verifica
+         *     che sia Types.Ref t
+         *)
+        | infertype' varGamma locGamma (Syntax.Deref e) = 
+            raise Fail "TODO: Implementare tipizzazione Deref"
+        (* =====================================================================
+         * ESERCIZIO: Tipizzazione Assign (assegnamento)
+         * =====================================================================
+         * 
+         * Regola di tipo:
+         *   Γ ⊢ e1 : ref T   Γ ⊢ e2 : T'   T' <: T
+         *   ------------------------------------------
+         *   Γ ⊢ e1 := e2 : unit
+         * 
+         * Suggerimenti:
+         *   - Se e1 = Syntax.Loc l, cerca il tipo in locGamma
+         *   - Il tipo di e1 deve essere Types.Ref t
+         *   - Il tipo di e2 deve essere sottotipo di t (usa Subtyping.subtype)
+         *   - L'assegnamento restituisce sempre Types.unit
+         *   - Se il sottotipo non è valido, restituisci NONE
+         *)
+        | infertype' varGamma locGamma (Syntax.Assign (e1,e2)) = 
+            raise Fail "TODO: Implementare tipizzazione Assign"
         | infertype' varGamma locGamma (Syntax.Skip) = SOME Types.unit
         | infertype' varGamma locGamma (Syntax.Seq (e1,e2)) = (
             case (infertype' varGamma locGamma e1, infertype' varGamma locGamma e2) of
@@ -170,11 +196,22 @@ structure TypeChecker = struct
                 | (SOME t1, SOME t2) => (raise Fail ("Errore di tipo nella applicazione CBN: attesa una funzione ma ottenuto " ^ (PrintType.type_to_string t1)))
                 | _ => NONE
         )
-        | infertype' varGamma locGamma (Syntax.Ref e) = (
-            case infertype' varGamma locGamma e of
-                SOME t => SOME (Types.Ref t)
-                | NONE => NONE
-        )
+        (* =====================================================================
+         * ESERCIZIO: Tipizzazione Ref (allocazione)
+         * =====================================================================
+         * 
+         * Regola di tipo:
+         *   Γ ⊢ e : T
+         *   -----------------
+         *   Γ ⊢ ref e : ref T
+         * 
+         * Suggerimenti:
+         *   - Inferisci il tipo di e
+         *   - Se e ha tipo T, restituisci Types.Ref T
+         *   - ref può contenere qualsiasi tipo (int, bool, record, funzione...)
+         *)
+        | infertype' varGamma locGamma (Syntax.Ref e) = 
+            raise Fail "TODO: Implementare tipizzazione Ref"
         | infertype' varGamma locGamma (Syntax.Cast (t, e)) = (
             case infertype' varGamma locGamma e of
                 SOME t' =>
