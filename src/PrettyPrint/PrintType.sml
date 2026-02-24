@@ -1,49 +1,5 @@
-(* =============================================================================
- * Scopo: Pretty-Printing di Tipi
- * 
- * =============================================================================
- * PANORAMICA
- * =============================================================================
- * 
- * Questo modulo fornisce funzioni per convertire tipi in stringhe leggibili.
- * Usato per messaggi di errore del type checker, output di debug e
- * visualizzazione di tipi nel REPL.
- * 
- * ===== FUNZIONALITÀ PRINCIPALI =====
- *
- * 1. type_name:
- *    - Converte tipo in nome leggibile
- *    - Formato conciso per messaggi
- *
- * 2. type_to_string:
- *    - Conversione dettagliata di tipi
- *    - Equivalente a type_name (alias)
- *
- * 3. printtype:
- *    - Alias per type_to_string
- *    - Usato per consistenza con PrintExpr
- * 
- * Formati:
- *   - Tipi base: "int", "bool", "unit"
- *   - Arrow: "T1 -> T2"
- *   - Record: "{ field1 : T1, field2 : T2, ... }"
- * ============================================================================= *)
-
 structure PrintType = struct
     
-    (* Converte tipo in nome leggibile
-     * 
-     * Scopo: Rappresentazione concisa di tipi per messaggi e output
-     * 
-     * Parametri:
-     *   - type: Tipo da convertire
-     * Restituisce: Stringa rappresentante il tipo
-     * 
-     * Comportamento:
-     *   - Tipi base: nomi semplici
-     *   - Arrow: notazione infissa con ->
-     *   - Record: formato con graffe e campi separati da virgole
-     *)
     fun type_name Types.int = "int"
         | type_name Types.bool = "bool"
         | type_name Types.unit = "unit"
@@ -58,7 +14,6 @@ structure PrintType = struct
             end
         | type_name (Types.Ref t) = "ref " ^ (type_name t)
 
-    (* Helper: converti un type_L1 in una stringa leggibile *)
     fun type_to_string Types.int = "int"
         | type_to_string Types.bool = "bool"
         | type_to_string Types.unit = "unit"
@@ -73,7 +28,6 @@ structure PrintType = struct
             end
         | type_to_string (Types.Ref t) = "ref " ^ (type_to_string t)
 
-    (* Alias per printtype *)
     fun printtype Types.int = "int"
         | printtype Types.bool = "bool"
         | printtype Types.unit = "unit"

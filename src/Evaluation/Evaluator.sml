@@ -1,7 +1,5 @@
-(* Driver principale per la valutazione con stampa formattata *)
-
 structure Evaluator = struct
-    (* Helper per creare funzione lookup tipo dallo store *)
+    
     fun makeLookupType st =
         let
             val locGamma = List.mapPartial 
@@ -17,7 +15,6 @@ structure Evaluator = struct
                     | _ => NONE)
         end
     
-    (* Stampa ricorsivamente i passi di riduzione *)
     fun printreduce'(e,s) =
         ( (case SmallStep.reduce(e,s) of
             SOME(e', s') => 
@@ -30,7 +27,6 @@ structure Evaluator = struct
             handle Fail msg => (Colors.println_colored Colors.red ("\n ❌ Errore: " ^ msg))
         );
 
-    (* Stampa tutti i passi di riduzione di un'espressione *)
     fun printreduce(e,s) = 
         let val lookupType = makeLookupType s
         in (
